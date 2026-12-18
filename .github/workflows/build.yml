@@ -115,8 +115,8 @@ jobs:
           tagName: ${{ (github.event_name == 'workflow_dispatch' && inputs.release) && 'v__VERSION__' || '' }}
           releaseName: GregMultiVideoRecorder v__VERSION__
           releaseBody: |
-            Versione beta. Mac: dopo il primo avvio bloccato, Impostazioni di Sistema > Privacy e sicurezza > "Apri comunque" (istruzioni anche nel file LEGGIMI dentro il DMG), poi consenti l'accesso a camera e microfono. Windows: installer non ancora firmati, istruzioni nel file LEGGIMI-Windows.txt qui sotto (SmartScreen e Smart App Control).
-            Mac: after the first blocked launch, System Settings > Privacy & Security > "Open Anyway" (instructions also in the LEGGIMI file inside the DMG), then allow camera and microphone access. Windows: see LEGGIMI-Windows.txt below (SmartScreen and Smart App Control).
+            Versione beta. Mac: al primo avvio bloccato premi "Fine" (non "Sposta nel Cestino"), poi Impostazioni di Sistema > Privacy e sicurezza > "Apri comunque" (istruzioni anche nel file LEGGIMI dentro il DMG), poi consenti l'accesso a camera e microfono. Windows: installer non ancora firmati, istruzioni nel file LEGGIMI-Windows.txt qui sotto (SmartScreen e Smart App Control).
+            Mac: when the first launch is blocked click "Done" (not "Move to Trash"), then System Settings > Privacy & Security > "Open Anyway" (instructions also in the LEGGIMI file inside the DMG), then allow camera and microphone access. Windows: see LEGGIMI-Windows.txt below (SmartScreen and Smart App Control).
             Include FFmpeg in versione LGPL (https://ffmpeg.org). / Includes FFmpeg under the LGPL (https://ffmpeg.org).
           prerelease: false
           includeUpdaterJson: true

@@ -3,9 +3,12 @@ GregMultiVideoRecorder per Mac - Installazione
 
 1. Trascina GregMultiVideoRecorder nella cartella Applicazioni.
 2. Apri GregMultiVideoRecorder dalla cartella Applicazioni. La prima volta macOS la blocca,
-   perché l'app non è ancora firmata da Apple: chiudi l'avviso.
-3. Apri Impostazioni di Sistema > Privacy e sicurezza. In fondo trovi
-   "GregMultiVideoRecorder è stata bloccata": clicca "Apri comunque" e conferma.
+   perché l'app non è ancora firmata da Apple, con l'avviso
+   "GregMultiVideoRecorder non è stata aperta".
+   Premi "Fine". NON premere "Sposta nel Cestino".
+3. Apri Impostazioni di Sistema > Privacy e sicurezza e scorri fino in fondo.
+   Accanto a "GregMultiVideoRecorder è stata bloccata" premi "Apri comunque",
+   poi ancora "Apri comunque" e conferma con la password del Mac o Touch ID.
    Da quel momento GregMultiVideoRecorder si apre normalmente.
 4. Alla prima registrazione macOS chiede di usare camera e microfono:
    rispondi OK. Se hai risposto no, riattivali in Impostazioni di Sistema >
@@ -26,9 +29,12 @@ GregMultiVideoRecorder for Mac - Installation
 
 1. Drag GregMultiVideoRecorder into the Applications folder.
 2. Open GregMultiVideoRecorder from Applications. The first time macOS blocks it, because
-   the app is not signed by Apple yet: close the warning.
-3. Open System Settings > Privacy & Security. At the bottom you will see
-   "GregMultiVideoRecorder was blocked": click "Open Anyway" and confirm.
+   the app is not signed by Apple yet, with the warning
+   "GregMultiVideoRecorder Not Opened".
+   Click "Done". Do NOT click "Move to Trash".
+3. Open System Settings > Privacy & Security and scroll to the bottom.
+   Next to "GregMultiVideoRecorder was blocked" click "Open Anyway",
+   then "Open Anyway" again and confirm with your Mac password or Touch ID.
    From then on GregMultiVideoRecorder opens normally.
 4. On the first recording macOS asks to use the camera and microphone:
    answer OK. If you said no, turn them back on in System Settings >

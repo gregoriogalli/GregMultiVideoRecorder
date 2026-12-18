@@ -64,7 +64,7 @@ Da fare: posizione USB su Windows (SetupAPI) e Mac (IOKit locationID), anteprima
 
 ## Installazione su Mac
 
-L'app non è ancora firmata da Apple. Dopo averla trascinata in Applicazioni, al primo avvio macOS la blocca: apri Impostazioni di Sistema > Privacy e sicurezza e clicca "Apri comunque". Poi consenti l'accesso a camera e microfono. Le istruzioni sono anche nel file `LEGGIMI - Installazione.txt` dentro il DMG.
+L'app non è ancora firmata da Apple. Dopo averla trascinata in Applicazioni, al primo avvio macOS la blocca: premi "Fine" (non "Sposta nel Cestino"), apri Impostazioni di Sistema > Privacy e sicurezza, scorri in fondo e clicca "Apri comunque". Poi consenti l'accesso a camera e microfono. Le istruzioni, in italiano e inglese, sono anche nel file `LEGGIMI - Installazione.txt` dentro il DMG.
 
 ## Installazione su Windows
 
