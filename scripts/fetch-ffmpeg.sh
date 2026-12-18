@@ -17,7 +17,7 @@ mkdir -p "$OUT" "$WORK"
 btbn_asset() {
   # Nome dell'archivio LGPL statico per la piattaforma, dalla release "latest".
   local pattern="$1"
-  curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
     https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest |
     grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 |
     grep -E "$pattern" | grep -v shared | grep -v master | head -1
@@ -27,7 +27,7 @@ case "${1:-}" in
   linux)
     url=$(btbn_asset 'linux64-lgpl-[0-9.]+\.tar\.xz$')
     echo "Scarico $url"
-    curl -fsSL "$url" -o "$WORK/ff.tar.xz"
+    curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 "$url" -o "$WORK/ff.tar.xz"
     tar -xJf "$WORK/ff.tar.xz" -C "$WORK"
     dir=$(find "$WORK" -maxdepth 1 -type d -name 'ffmpeg-*' | head -1)
     install -m 755 "$dir/bin/ffmpeg" "$OUT/ffmpeg-x86_64-unknown-linux-gnu"
@@ -37,7 +37,7 @@ case "${1:-}" in
   windows)
     url=$(btbn_asset 'win64-lgpl-[0-9.]+\.zip$')
     echo "Scarico $url"
-    curl -fsSL "$url" -o "$WORK/ff.zip"
+    curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 "$url" -o "$WORK/ff.zip"
     if command -v unzip >/dev/null; then unzip -q -o "$WORK/ff.zip" -d "$WORK"; else 7z x -y -o"$WORK" "$WORK/ff.zip" >/dev/null; fi
     dir=$(find "$WORK" -maxdepth 1 -type d -name 'ffmpeg-*' | head -1)
     cp "$dir/bin/ffmpeg.exe" "$OUT/ffmpeg-x86_64-pc-windows-msvc.exe"
@@ -51,7 +51,7 @@ case "${1:-}" in
     command -v nasm >/dev/null || brew install nasm
     src="$WORK/ffmpeg-$FFMPEG_VERSION"
     if [ ! -d "$src" ]; then
-      curl -fsSL "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" -o "$WORK/src.tar.xz"
+      curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" -o "$WORK/src.tar.xz"
       tar -xJf "$WORK/src.tar.xz" -C "$WORK"
     fi
     for arch in arm64 x86_64; do
