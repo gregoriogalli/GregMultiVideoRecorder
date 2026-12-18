@@ -24,9 +24,17 @@ jobs:
       - run: cargo test -p gvmr-core -p gvmr-cli
       # Prova completa senza camere: due camere e un microfono generati da FFmpeg,
       # registrati in parallelo e finalizzati con timecode.
+      # Lo stesso FFmpeg LGPL che va negli installer (quello di Ubuntu 22.04 e troppo vecchio).
       - name: Registrazione dimostrativa
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          scripts/fetch-ffmpeg.sh linux
+          mkdir -p "$RUNNER_TEMP/ff"
+          cp app/src-tauri/binaries/ffmpeg-x86_64-unknown-linux-gnu "$RUNNER_TEMP/ff/ffmpeg"
+          cp app/src-tauri/binaries/ffprobe-x86_64-unknown-linux-gnu "$RUNNER_TEMP/ff/ffprobe"
+          export PATH="$RUNNER_TEMP/ff:$PATH"
+          ffmpeg -version | head -1
           GVMR_DEMO=1 cargo run -q -p gvmr-cli -- record 5 demo:cam1 demo:cam2 demo:mic1 --out "$RUNNER_TEMP/rec"
           ls -l "$RUNNER_TEMP"/rec/*/
           test "$(ls "$RUNNER_TEMP"/rec/*/*.mov | wc -l)" = 2
