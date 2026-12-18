@@ -38,7 +38,7 @@ case "${1:-}" in
     url=$(btbn_asset 'win64-lgpl-[0-9.]+\.zip$')
     echo "Scarico $url"
     curl -fsSL "$url" -o "$WORK/ff.zip"
-    unzip -q -o "$WORK/ff.zip" -d "$WORK"
+    if command -v unzip >/dev/null; then unzip -q -o "$WORK/ff.zip" -d "$WORK"; else 7z x -y -o"$WORK" "$WORK/ff.zip" >/dev/null; fi
     dir=$(find "$WORK" -maxdepth 1 -type d -name 'ffmpeg-*' | head -1)
     cp "$dir/bin/ffmpeg.exe" "$OUT/ffmpeg-x86_64-pc-windows-msvc.exe"
     cp "$dir/bin/ffprobe.exe" "$OUT/ffprobe-x86_64-pc-windows-msvc.exe"
@@ -47,6 +47,8 @@ case "${1:-}" in
   macos)
     # Nessuna build LGPL universale affidabile da scaricare: la compiliamo.
     # VideoToolbox e AVFoundation sono compatibili con la LGPL.
+    # nasm serve per le ottimizzazioni x86_64 (decodifica MJPEG veloce sui Mac Intel).
+    command -v nasm >/dev/null || brew install nasm
     src="$WORK/ffmpeg-$FFMPEG_VERSION"
     if [ ! -d "$src" ]; then
       curl -fsSL "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" -o "$WORK/src.tar.xz"
