@@ -1,0 +1,17 @@
+GregMultiVideoRecorder
+Copyright 2026 Gregorio Galli
+
+Autore originale: Gregorio Galli
+https://github.com/gregoriogalli/GregMultiVideoRecorder
+youtube.com/@gregoriogalli - gregoriogalli.substack.com
+
+Questo prodotto è distribuito con licenza Apache 2.0 (vedi LICENSE).
+Chi lo ridistribuisce, anche modificato, deve conservare questo file
+e citare Gregorio Galli come autore originale.
+
+This product is licensed under the Apache License 2.0 (see LICENSE).
+Redistributions, modified or not, must keep this NOTICE file and credit
+Gregorio Galli as the original author.
+
+Gli installer includono FFmpeg (https://ffmpeg.org) in versione LGPL,
+come programma separato, con il proprio codice sorgente e la propria licenza.

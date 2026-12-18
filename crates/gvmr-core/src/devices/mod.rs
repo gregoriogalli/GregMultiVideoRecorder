@@ -1,0 +1,167 @@
+//! Elenco delle sorgenti: camere (da gregcam-core, cosi gli id coincidono con
+//! quelli dei profili di GregCam) e ingressi audio.
+
+#[cfg(target_os = "linux")]
+mod linux;
+mod listing;
+
+pub use listing::{parse_avfoundation, parse_dshow, ListedDevice};
+
+use crate::{InputSpec, Result, Source, SourceKind};
+
+/// Camere e microfoni collegati, con modi video e posizione USB se nota.
+pub fn list_sources() -> Result<Vec<Source>> {
+    let mut out = list_cameras()?;
+    out.extend(list_audio()?);
+    if std::env::var("GVMR_DEMO").is_ok_and(|v| v == "1") {
+        out.extend(demo_sources());
+    }
+    Ok(out)
+}
+
+/// Sorgenti finte generate da FFmpeg (`GVMR_DEMO=1`): provano tutta la catena
+/// senza camere, anche in CI.
+pub fn demo_sources() -> Vec<Source> {
+    let usb = |bus: &str, port: &str| {
+        Some(crate::UsbLocation { controller: "demo".into(), bus: bus.into(), port_path: port.into(), speed_mbps: Some(480) })
+    };
+    let video = |id: &str, name: &str, color: &str, bus: &str, port: &str| Source {
+        id: id.into(),
+        kind: SourceKind::Video,
+        name: name.into(),
+        vendor_id: None,
+        product_id: None,
+        input: InputSpec { format: "lavfi".into(), device: format!("testsrc2=s=1280x720:r=30,hue=h={color},realtime,settb=1/1000000"), device_number: 0 },
+        usb: usb(bus, port),
+        modes: vec![crate::VideoMode { width: 1280, height: 720, fps: Some(30.0), format: "YUYV".into() }],
+        audio: None,
+    };
+    vec![
+        video("demo:cam1", "Camera dimostrativa 1", "0", "demo-usb1", "1"),
+        video("demo:cam2", "Camera dimostrativa 2", "120", "demo-usb1", "2.1"),
+        Source {
+            id: "demo:mic1".into(),
+            kind: SourceKind::Audio,
+            name: "Microfono dimostrativo".into(),
+            vendor_id: None,
+            product_id: None,
+            input: InputSpec { format: "lavfi".into(), device: "sine=frequency=440:sample_rate=48000,arealtime,asettb=1/1000000".into(), device_number: 0 },
+            usb: usb("demo-usb2", "1"),
+            modes: vec![],
+            audio: None,
+        },
+    ]
+}
+
+pub fn list_cameras() -> Result<Vec<Source>> {
+    let cams = gregcam_core::list_cameras()?;
+    let listed = ffmpeg_listing(SourceKind::Video);
+    let mut out = Vec::new();
+    for (i, cam) in cams.iter().enumerate() {
+        let modes = gregcam_core::video_modes(&cam.id).unwrap_or_default();
+        let Some(input) = video_input(cam, i, &cams, &listed) else { continue };
+        out.push(Source {
+            id: cam.id.clone(),
+            kind: SourceKind::Video,
+            name: cam.name.clone(),
+            vendor_id: cam.vendor_id,
+            product_id: cam.product_id,
+            usb: usb_location(&cam.id),
+            input,
+            modes,
+            audio: None,
+        });
+    }
+    Ok(out)
+}
+
+pub fn list_audio() -> Result<Vec<Source>> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::list_audio()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let format = if cfg!(target_os = "macos") { "avfoundation" } else { "dshow" };
+        Ok(ffmpeg_listing(SourceKind::Audio)
+            .into_iter()
+            .map(|d| Source {
+                id: format!("audio:{}", d.alt_name.clone().unwrap_or_else(|| d.name.clone())),
+                kind: SourceKind::Audio,
+                name: d.name.clone(),
+                vendor_id: None,
+                product_id: None,
+                input: InputSpec {
+                    format: format.into(),
+                    device: if format == "avfoundation" { format!(":{}", d.index) } else { d.alt_name.unwrap_or(d.name) },
+                    device_number: 0,
+                },
+                usb: None,
+                modes: vec![],
+                audio: None,
+            })
+            .collect())
+    }
+}
+
+/// Dispositivi come li vede FFmpeg (serve su Windows e Mac per i nomi giusti).
+fn ffmpeg_listing(kind: SourceKind) -> Vec<ListedDevice> {
+    let text = if cfg!(target_os = "windows") {
+        crate::ffmpeg::run_collect(&["-list_devices", "true", "-f", "dshow", "-i", "dummy"]).map(|t| parse_dshow(&t))
+    } else if cfg!(target_os = "macos") {
+        crate::ffmpeg::run_collect(&["-f", "avfoundation", "-list_devices", "true", "-i", ""]).map(|t| parse_avfoundation(&t))
+    } else {
+        Ok(vec![])
+    };
+    text.unwrap_or_default().into_iter().filter(|d| d.kind == kind).collect()
+}
+
+#[allow(unused_variables)]
+fn video_input(
+    cam: &gregcam_core::CameraInfo,
+    index: usize,
+    all: &[gregcam_core::CameraInfo],
+    listed: &[ListedDevice],
+) -> Option<InputSpec> {
+    #[cfg(target_os = "linux")]
+    {
+        let dev = std::fs::canonicalize(&cam.id).ok()?;
+        Some(InputSpec { format: "v4l2".into(), device: dev.display().to_string(), device_number: 0 })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // GregCam usa il DevicePath come id; FFmpeg lo accetta come "nome alternativo".
+        let id = cam.id.to_ascii_lowercase();
+        if let Some(d) = listed.iter().find(|d| d.alt_name.as_deref().is_some_and(|a| a.to_ascii_lowercase().ends_with(&id))) {
+            return Some(InputSpec { format: "dshow".into(), device: d.alt_name.clone()?, device_number: 0 });
+        }
+        let same_before = all[..index].iter().filter(|c| c.name == cam.name).count() as u32;
+        Some(InputSpec { format: "dshow".into(), device: cam.name.clone(), device_number: same_before })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Stesso nome: si abbinano nell'ordine in cui compaiono.
+        let same_before = all[..index].iter().filter(|c| c.name == cam.name).count();
+        let d = listed.iter().filter(|d| d.name == cam.name).nth(same_before)?;
+        Some(InputSpec { format: "avfoundation".into(), device: format!("{}:none", d.index), device_number: 0 })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        None
+    }
+}
+
+#[allow(unused_variables)]
+fn usb_location(camera_id: &str) -> Option<crate::UsbLocation> {
+    #[cfg(target_os = "linux")]
+    {
+        let dev = std::fs::canonicalize(camera_id).ok()?;
+        let name = dev.file_name()?.to_str()?.to_string();
+        linux::usb_location(&std::path::Path::new("/sys/class/video4linux").join(name).join("device"))
+    }
+    // Da fare: Windows con SetupAPI (catena dei genitori), Mac con il locationID di IOKit.
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}

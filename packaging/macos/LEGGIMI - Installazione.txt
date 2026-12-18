@@ -1,0 +1,44 @@
+GregMultiVideoRecorder per Mac - Installazione
+=============================================
+
+1. Trascina GregMultiVideoRecorder nella cartella Applicazioni.
+2. Apri GregMultiVideoRecorder dalla cartella Applicazioni. La prima volta macOS la blocca,
+   perché l'app non è ancora firmata da Apple: chiudi l'avviso.
+3. Apri Impostazioni di Sistema > Privacy e sicurezza. In fondo trovi
+   "GregMultiVideoRecorder è stata bloccata": clicca "Apri comunque" e conferma.
+   Da quel momento GregMultiVideoRecorder si apre normalmente.
+4. Alla prima registrazione macOS chiede di usare camera e microfono:
+   rispondi OK. Se hai risposto no, riattivali in Impostazioni di Sistema >
+   Privacy e sicurezza > Fotocamera e Microfono.
+
+Se macOS dice che l'app "è danneggiata", apri il Terminale e incolla:
+
+   xattr -cr /Applications/GregMultiVideoRecorder.app
+
+poi riaprila.
+
+GregMultiVideoRecorder è open source (licenza Apache 2.0): https://github.com/gregoriogalli/GregMultiVideoRecorder
+Autore: Gregorio Galli - youtube.com/@gregoriogalli - gregoriogalli.substack.com
+
+
+GregMultiVideoRecorder for Mac - Installation
+============================================
+
+1. Drag GregMultiVideoRecorder into the Applications folder.
+2. Open GregMultiVideoRecorder from Applications. The first time macOS blocks it, because
+   the app is not signed by Apple yet: close the warning.
+3. Open System Settings > Privacy & Security. At the bottom you will see
+   "GregMultiVideoRecorder was blocked": click "Open Anyway" and confirm.
+   From then on GregMultiVideoRecorder opens normally.
+4. On the first recording macOS asks to use the camera and microphone:
+   answer OK. If you said no, turn them back on in System Settings >
+   Privacy & Security > Camera and Microphone.
+
+If macOS says the app "is damaged", open Terminal and paste:
+
+   xattr -cr /Applications/GregMultiVideoRecorder.app
+
+then open it again.
+
+GregMultiVideoRecorder is open source (Apache 2.0 license): https://github.com/gregoriogalli/GregMultiVideoRecorder
+Author: Gregorio Galli - youtube.com/@gregoriogalli - gregoriogalli.substack.com

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/gvmr-core", "crates/gvmr-cli", "app/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["Gregorio Galli"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+# Libreria condivisa della suite: elenco camere, modi video, controlli UVC e profili di GregCam.
+gregcam-core = { git = "https://github.com/gregoriogalli/GregCam", branch = "main" }

@@ -1,0 +1,423 @@
+import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { langSetting, setLangSetting, t, tError, translatePage } from "./i18n";
+
+interface VideoMode { width: number; height: number; fps: number | null; format: string }
+interface UsbLocation { controller: string; bus: string; port_path: string; speed_mbps: number | null }
+interface Source {
+  id: string;
+  kind: "video" | "audio";
+  name: string;
+  input: { format: string; device: string };
+  usb: UsbLocation | null;
+  modes: VideoMode[];
+}
+interface Choice { source_id: string; mode: VideoMode | null; gregcam_profile: string | null }
+interface BusLoad {
+  controller: string;
+  bus: string;
+  speed_mbps: number | null;
+  sources: string[];
+  reserved: number;
+  budget: number;
+  level: "ok" | "tight" | "saturated" | "unknown";
+}
+interface TrackStatus { source_id: string; name: string; file: string; bytes: number; exited: number | null; last_log: string | null }
+interface Manifest { tracks: { name: string; file: string; timecode: string; offset: number; error: string | null }[] }
+type Codec = { type: "copy" } | { type: "encoder"; name: string };
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const status = $("status");
+let statusTimer: number | undefined;
+
+function say(msg: string, isError = false) {
+  status.textContent = isError ? tError(msg) : msg;
+  status.classList.toggle("error", isError);
+  clearTimeout(statusTimer);
+  statusTimer = window.setTimeout(() => (status.textContent = ""), isError ? 10000 : 4000);
+}
+
+let sources: Source[] = [];
+/** Scelte per sorgente: selezionata, modo, profilo GregCam. */
+const choices = new Map<string, { on: boolean; mode: VideoMode | null; profile: string | null }>();
+let recording = false;
+let recStart = 0;
+let recTimer: number | undefined;
+let lastFolder = "";
+let lastLoads: BusLoad[] = [];
+
+const modeKey = (m: VideoMode) => `${m.width}x${m.height}@${m.fps ?? ""}/${m.format}`;
+const modeLabel = (m: VideoMode) =>
+  `${m.width}×${m.height} · ${m.fps ? Math.round(m.fps * 100) / 100 : "?"} fps · ${m.format}`;
+const speedLabel = (s: number | null) =>
+  s == null ? "?" : s >= 10000 ? "USB 3.2 (10 Gbit/s)" : s >= 5000 ? "USB 3 (5 Gbit/s)" : s >= 480 ? "USB 2.0" : "USB 1.1";
+
+function currentChoices(): Choice[] {
+  return sources
+    .filter((s) => choices.get(s.id)?.on)
+    .map((s) => {
+      const c = choices.get(s.id)!;
+      return { source_id: s.id, mode: c.mode, gregcam_profile: c.profile };
+    });
+}
+
+/** Modi ordinati: prima i compressi, poi risoluzione e fps decrescenti. */
+function sortedModes(modes: VideoMode[]): VideoMode[] {
+  const compressed = (m: VideoMode) => /MJP|JPEG|H26|AVC|HEVC/i.test(m.format);
+  return [...modes].sort(
+    (a, b) =>
+      Number(compressed(b)) - Number(compressed(a)) ||
+      b.width * b.height - a.width * a.height ||
+      (b.fps ?? 0) - (a.fps ?? 0),
+  );
+}
+
+async function renderSources() {
+  const vlist = $("video-list");
+  const alist = $("audio-list");
+  vlist.replaceChildren();
+  alist.replaceChildren();
+  for (const s of sources) {
+    if (!choices.has(s.id)) {
+      const mode = s.kind === "video" ? await invoke<VideoMode | null>("suggested_mode", { sourceId: s.id, minFps: 24 }) : null;
+      choices.set(s.id, { on: true, mode: mode ?? sortedModes(s.modes)[0] ?? null, profile: null });
+    }
+    const c = choices.get(s.id)!;
+    const row = document.createElement("div");
+    row.className = "source";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = c.on;
+    box.disabled = recording;
+    box.addEventListener("change", () => {
+      c.on = box.checked;
+      refreshUsb();
+    });
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = s.name;
+    row.append(box, name);
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    meta.textContent = s.usb
+      ? `${speedLabel(s.usb.speed_mbps)} · bus ${s.usb.bus} · ${t("porta")} ${s.usb.port_path}`
+      : t("Posizione USB non nota");
+    row.append(meta);
+    if (s.kind === "video") {
+      const opts = document.createElement("div");
+      opts.className = "opts";
+      const modeSel = document.createElement("select");
+      modeSel.setAttribute("aria-label", t("Modo video"));
+      for (const m of sortedModes(s.modes)) {
+        const o = new Option(modeLabel(m), modeKey(m));
+        o.selected = c.mode != null && modeKey(m) === modeKey(c.mode);
+        modeSel.add(o);
+      }
+      modeSel.disabled = recording;
+      modeSel.addEventListener("change", () => {
+        c.mode = s.modes.find((m) => modeKey(m) === modeSel.value) ?? null;
+        refreshUsb();
+      });
+      opts.append(modeSel);
+      const profiles = await invoke<string[]>("gregcam_profiles", { cameraId: s.id }).catch(() => []);
+      if (profiles.length) {
+        const pSel = document.createElement("select");
+        pSel.setAttribute("aria-label", t("Profilo GregCam"));
+        pSel.add(new Option(t("Nessun profilo GregCam"), ""));
+        for (const p of profiles) pSel.add(new Option(t("Profilo GregCam: {0}", p), p, false, p === c.profile));
+        pSel.disabled = recording;
+        pSel.addEventListener("change", () => (c.profile = pSel.value || null));
+        opts.append(pSel);
+      }
+      row.append(opts);
+      vlist.append(row);
+    } else {
+      alist.append(row);
+    }
+  }
+  if (!vlist.children.length) vlist.innerHTML = `<p class="hint">${t("Nessuna camera trovata.")}</p>`;
+  if (!alist.children.length) alist.innerHTML = `<p class="hint">${t("Nessun ingresso audio trovato.")}</p>`;
+}
+
+async function loadSources() {
+  try {
+    sources = await invoke<Source[]>("list_sources");
+  } catch (e) {
+    say(String(e), true);
+    sources = [];
+  }
+  await renderSources();
+  await refreshUsb();
+}
+
+async function refreshUsb() {
+  lastLoads = await invoke<BusLoad[]>("usb_check", { choices: currentChoices() }).catch(() => []);
+  const list = $("bus-list");
+  list.replaceChildren();
+  const nameOf = (id: string) => sources.find((s) => s.id === id)?.name ?? id;
+  for (const l of lastLoads) {
+    const div = document.createElement("div");
+    div.className = `bus ${l.level}`;
+    const pct = Math.round((l.reserved / (l.budget || 1)) * 100);
+    const title = document.createElement("div");
+    title.textContent =
+      l.level === "unknown"
+        ? t("Posizione USB non nota")
+        : t("Controller {0} · bus {1} · {2} · {3}%", l.controller || "?", l.bus, speedLabel(l.speed_mbps), pct);
+    div.append(title);
+    if (l.level !== "unknown") {
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      const fill = document.createElement("span");
+      fill.style.width = `${Math.min(pct, 100)}%`;
+      bar.append(fill);
+      div.append(bar);
+    } else {
+      const p = document.createElement("p");
+      p.className = "hint";
+      p.textContent = t("Su questo sistema la posizione USB non è ancora letta: arriverà nelle prossime versioni.");
+      div.append(p);
+    }
+    const ul = document.createElement("ul");
+    ul.className = "members";
+    for (const id of l.sources) {
+      const li = document.createElement("li");
+      li.textContent = nameOf(id);
+      ul.append(li);
+    }
+    div.append(ul);
+    list.append(div);
+  }
+  if (!lastLoads.length) list.innerHTML = `<p class="hint">${t("Seleziona delle sorgenti nella scheda Registra.")}</p>`;
+
+  const warn = $("usb-warning");
+  const msgs = lastLoads
+    .filter((l) => l.level === "saturated" || l.level === "tight")
+    .map((l) => {
+      const pct = Math.round((l.reserved / (l.budget || 1)) * 100);
+      return l.level === "saturated"
+        ? t("Bus USB {0} al {1}%: {2} potrebbero non partire insieme. Spostane una su un altro controller o abbassa risoluzione e fotogrammi.", l.bus, pct, l.sources.map(nameOf).join(", "))
+        : t("Bus USB {0} al {1}%: senza margine.", l.bus, pct);
+    });
+  warn.hidden = msgs.length === 0;
+  warn.textContent = msgs.join(" ");
+}
+
+async function loadEncoders() {
+  const sel = $<HTMLSelectElement>("codec");
+  sel.replaceChildren(new Option(t("Copia diretta dalla camera (consigliato, nessuna ricodifica)"), "copy"));
+  const hint = $("codec-hint");
+  hint.textContent = t(
+    "La copia diretta salva lo stream MJPEG o H.264 così come esce dalla camera: nessun carico sul computer, qualità piena, file grandi in MJPEG. Su Mac non è possibile e si usa l'encoder della scheda video.",
+  );
+  try {
+    const list = await invoke<string[]>("encoders");
+    for (const e of list) {
+      const hw = /_(videotoolbox|nvenc|qsv|amf|mf|vaapi)$/.test(e);
+      sel.add(new Option(hw ? t("Encoder hardware: {0}", e) : t("Encoder software: {0}", e), e));
+    }
+    const saved = localStorage.getItem("gvmr.codec");
+    if (saved && [...sel.options].some((o) => o.value === saved)) sel.value = saved;
+  } catch (e) {
+    say(String(e), true);
+  }
+  sel.addEventListener("change", () => {
+    localStorage.setItem("gvmr.codec", sel.value);
+    hint.textContent =
+      sel.value === "copy"
+        ? t(
+            "La copia diretta salva lo stream MJPEG o H.264 così come esce dalla camera: nessun carico sul computer, qualità piena, file grandi in MJPEG. Su Mac non è possibile e si usa l'encoder della scheda video.",
+          )
+        : t("L'encoder hardware della scheda video comprime in H.264 o HEVC: file piccoli, poco carico sul processore.");
+  });
+}
+
+function codec(): Codec {
+  const v = $<HTMLSelectElement>("codec").value;
+  return v === "copy" ? { type: "copy" } : { type: "encoder", name: v };
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+function tick() {
+  const s = Math.floor((Date.now() - recStart) / 1000);
+  $("timer").textContent = `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+}
+
+const mb = (b: number) => `${(b / 1048576).toFixed(1)} MB`;
+
+async function pollStatus() {
+  const st = await invoke<TrackStatus[] | null>("recording_status").catch(() => null);
+  if (!st) return;
+  const ul = $("track-status");
+  ul.replaceChildren();
+  for (const s of st) {
+    const li = document.createElement("li");
+    li.className = s.exited == null ? "" : "failed";
+    const a = document.createElement("span");
+    a.textContent = s.name;
+    const b = document.createElement("span");
+    b.textContent = s.exited == null ? `${t("registra")} · ${mb(s.bytes)}` : t("fermata ({0})", s.last_log ?? s.exited);
+    li.append(a, b);
+    ul.append(li);
+  }
+}
+
+async function startStop() {
+  const btn = $<HTMLButtonElement>("rec-button");
+  if (!recording) {
+    const ch = currentChoices();
+    if (!ch.length) return say(t("Seleziona almeno una sorgente"), true);
+    if (lastLoads.some((l) => l.level === "saturated") && btn.dataset.confirm !== "1") {
+      btn.dataset.confirm = "1";
+      btn.textContent = t("Registra lo stesso");
+      $("usb-warning").scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    btn.dataset.confirm = "";
+    try {
+      const folder = $<HTMLInputElement>("folder").value;
+      localStorage.setItem("gvmr.folder", folder);
+      const res = await invoke<{ folder: string; warnings: string[] }>("start_recording", { choices: ch, folder, codec: codec() });
+      recording = true;
+      lastFolder = res.folder;
+      recStart = Date.now();
+      recTimer = window.setInterval(() => {
+        tick();
+        pollStatus();
+      }, 1000);
+      btn.textContent = t("■ Ferma");
+      btn.classList.add("recording");
+      $("open-folder").hidden = true;
+      say(res.warnings.length ? res.warnings.join(" · ") : t("Registrazione avviata in {0}", res.folder), res.warnings.length > 0);
+      await renderSources();
+    } catch (e) {
+      say(String(e), true);
+    }
+  } else {
+    btn.disabled = true;
+    say(t("Chiusura dei file..."));
+    try {
+      const m = await invoke<Manifest>("stop_recording");
+      const ul = $("track-status");
+      ul.replaceChildren();
+      for (const tr of m.tracks) {
+        const li = document.createElement("li");
+        li.className = tr.error ? "failed" : "";
+        li.textContent = tr.error ? `${tr.name}: ${tr.error}` : `${tr.file} · TC ${tr.timecode} · +${tr.offset.toFixed(3)} s`;
+        ul.append(li);
+      }
+      say(t("Registrazione salvata: {0} file", m.tracks.filter((x) => !x.error).length));
+    } catch (e) {
+      say(String(e), true);
+    }
+    recording = false;
+    clearInterval(recTimer);
+    btn.disabled = false;
+    btn.textContent = t("● Registra");
+    btn.classList.remove("recording");
+    $("open-folder").hidden = false;
+    await renderSources();
+  }
+}
+
+let pendingUpdate: Update | null = null;
+
+async function checkUpdates(manual: boolean) {
+  const info = $("update-info");
+  const install = $<HTMLButtonElement>("update-install");
+  const current = await getVersion().catch(() => "?");
+  if (manual) info.textContent = t("Versione installata: {0} · controllo in corso...", current);
+  try {
+    pendingUpdate = await check();
+    if (pendingUpdate) {
+      info.textContent = t("Versione installata: {0} · disponibile la {1}", current, pendingUpdate.version);
+      install.hidden = false;
+      say(t("È disponibile GregMultiVideoRecorder {0}: installala da Preferenze", pendingUpdate.version));
+    } else {
+      info.textContent = t("Versione installata: {0} · è la più recente", current);
+      install.hidden = true;
+    }
+  } catch (e) {
+    info.textContent = t("Versione installata: {0}", current);
+    if (manual) say(t("Controllo aggiornamenti non riuscito: {0}", String(e)), true);
+  }
+}
+
+async function installUpdate() {
+  if (!pendingUpdate || recording) return;
+  const info = $("update-info");
+  const install = $<HTMLButtonElement>("update-install");
+  install.disabled = true;
+  let total = 0;
+  let done = 0;
+  try {
+    await pendingUpdate.downloadAndInstall((ev) => {
+      if (ev.event === "Started") total = ev.data.contentLength ?? 0;
+      if (ev.event === "Progress") {
+        done += ev.data.chunkLength;
+        info.textContent = total ? t("Scaricamento {0}%", Math.round((done / total) * 100)) : t("Scaricamento...");
+      }
+      if (ev.event === "Finished") info.textContent = t("Installazione...");
+    });
+    await relaunch();
+  } catch (e) {
+    say(t("Aggiornamento non riuscito: {0}", String(e)), true);
+    install.disabled = false;
+  }
+}
+
+function wire() {
+  document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach((b) =>
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
+      document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("active", s.id === b.dataset.tab));
+    }),
+  );
+  $("rec-button").addEventListener("click", startStop);
+  $("open-folder").addEventListener("click", () => lastFolder && openPath(lastFolder).catch((e) => say(String(e), true)));
+  $("folder-pick").addEventListener("click", async () => {
+    const dir = await openDialog({ directory: true, defaultPath: $<HTMLInputElement>("folder").value });
+    if (typeof dir === "string") $<HTMLInputElement>("folder").value = dir;
+  });
+  const lang = $<HTMLSelectElement>("pref-lang");
+  lang.value = langSetting();
+  lang.addEventListener("change", () => {
+    setLangSetting(lang.value as "auto" | "it" | "en");
+    location.reload();
+  });
+  const auto = $<HTMLInputElement>("pref-update-check");
+  auto.checked = localStorage.getItem("gvmr.updateCheck") !== "0";
+  auto.addEventListener("change", () => localStorage.setItem("gvmr.updateCheck", auto.checked ? "1" : "0"));
+  $("update-check").addEventListener("click", () => checkUpdates(true));
+  $("update-install").addEventListener("click", installUpdate);
+  getVersion()
+    .then((v) => {
+      $("update-info").textContent = t("Versione installata: {0}", v);
+      $("app-version").textContent = t("Versione {0} - beta", v);
+    })
+    .catch(() => {});
+  document.querySelectorAll<HTMLAnchorElement>("a.ext").forEach((a) =>
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      openUrl(a.href).catch((err) => say(String(err), true));
+    }),
+  );
+  if (auto.checked) setTimeout(() => checkUpdates(false), 3000);
+}
+
+async function init() {
+  translatePage();
+  wire();
+  $<HTMLInputElement>("folder").value = localStorage.getItem("gvmr.folder") || (await invoke<string>("default_folder"));
+  invoke<string>("ffmpeg_version")
+    .then((v) => ($("ffmpeg-info").textContent = v))
+    .catch((e) => ($("ffmpeg-info").textContent = tError(String(e))));
+  await loadSources();
+  loadEncoders();
+}
+
+init();

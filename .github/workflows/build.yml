@@ -1,0 +1,156 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Pubblica gli installer in una release (serve per gli aggiornamenti)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p gvmr-core -p gvmr-cli
+      # Prova completa senza camere: due camere e un microfono generati da FFmpeg,
+      # registrati in parallelo e finalizzati con timecode.
+      - name: Registrazione dimostrativa
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          GVMR_DEMO=1 cargo run -q -p gvmr-cli -- record 5 demo:cam1 demo:cam2 demo:mic1 --out "$RUNNER_TEMP/rec"
+          ls -l "$RUNNER_TEMP"/rec/*/
+          test "$(ls "$RUNNER_TEMP"/rec/*/*.mov | wc -l)" = 2
+          test "$(ls "$RUNNER_TEMP"/rec/*/*.wav | wc -l)" = 1
+
+  bundle:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            ffmpeg: macos
+          - platform: windows-latest
+            args: ""
+            rust_targets: ""
+            ffmpeg: windows
+          - platform: ubuntu-22.04
+            args: ""
+            rust_targets: ""
+            ffmpeg: linux
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dipendenze Linux
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      # FFmpeg per Mac si compila (circa 15 minuti): la cache lo tiene tra una build e l'altra.
+      - name: Cache FFmpeg per Mac
+        if: matrix.ffmpeg == 'macos'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/gvmr-ffmpeg
+          key: ffmpeg-macos-${{ hashFiles('scripts/fetch-ffmpeg.sh') }}
+      - name: FFmpeg (LGPL) come sidecar
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/fetch-ffmpeg.sh ${{ matrix.ffmpeg }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+        working-directory: app
+      # Senza la chiave di firma degli aggiornamenti si compila lo stesso, ma senza file di update.
+      - name: Chiave aggiornamenti
+        id: updkey
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "Manca il secret TAURI_SIGNING_PRIVATE_KEY: build senza file di aggiornamento"
+            echo 'extra=--config {"bundle":{"createUpdaterArtifacts":false}}' >> "$GITHUB_OUTPUT"
+          else
+            echo "extra=" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          projectPath: app
+          args: ${{ matrix.args }} ${{ steps.updkey.outputs.extra }}
+          # Solo da "Run workflow" con release attivo: installer e latest.json in una release.
+          # Non e una pre-release, altrimenti l'aggiornamento automatico (releases/latest) non la vede.
+          tagName: ${{ (github.event_name == 'workflow_dispatch' && inputs.release) && 'v__VERSION__' || '' }}
+          releaseName: GregMultiVideoRecorder v__VERSION__
+          releaseBody: |
+            Versione beta. Mac: dopo il primo avvio bloccato, Impostazioni di Sistema > Privacy e sicurezza > "Apri comunque" (istruzioni anche nel file LEGGIMI dentro il DMG), poi consenti l'accesso a camera e microfono. Windows: installer non ancora firmati, istruzioni nel file LEGGIMI-Windows.txt qui sotto (SmartScreen e Smart App Control).
+            Mac: after the first blocked launch, System Settings > Privacy & Security > "Open Anyway" (instructions also in the LEGGIMI file inside the DMG), then allow camera and microphone access. Windows: see LEGGIMI-Windows.txt below (SmartScreen and Smart App Control).
+            Include FFmpeg in versione LGPL (https://ffmpeg.org). / Includes FFmpeg under the LGPL (https://ffmpeg.org).
+          prerelease: false
+          includeUpdaterJson: true
+      # Aggiunge al DMG il file con le istruzioni di installazione per Mac (app non firmata da Apple).
+      - name: Istruzioni nel DMG
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          DMG=$(ls target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -1)
+          hdiutil convert "$DMG" -format UDRW -o /tmp/rw.dmg
+          hdiutil resize -size 400m /tmp/rw.dmg || true
+          MNT=$(hdiutil attach /tmp/rw.dmg -nobrowse -readwrite | grep -o '/Volumes/.*' | head -1)
+          cp "packaging/macos/LEGGIMI - Installazione.txt" "$MNT/"
+          hdiutil detach "$MNT"
+          rm -f "$DMG"
+          hdiutil convert /tmp/rw.dmg -format UDZO -o "$DMG"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.release }}" = "true" ]; then
+            VERSION=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+            gh release upload "v$VERSION" "$DMG" --clobber
+          fi
+      - name: Istruzioni Windows nella release
+        if: matrix.platform == 'windows-latest' && github.event_name == 'workflow_dispatch' && inputs.release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          cp "packaging/windows/LEGGIMI - Installazione Windows.txt" LEGGIMI-Windows.txt
+          gh release upload "v$VERSION" LEGGIMI-Windows.txt --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GregMultiVideoRecorder-${{ matrix.platform }}
+          path: |
+            target/**/release/bundle/dmg/*.dmg
+            target/**/release/bundle/msi/*.msi
+            target/**/release/bundle/nsis/*.exe
+            target/**/release/bundle/deb/*.deb
+            target/**/release/bundle/appimage/*.AppImage
+          if-no-files-found: warn
+
+  # Firma Windows: si aggiunge qui quando il certificato Certum Open Source di GregCam e attivo,
+  # con gli stessi passaggi di GregCam (eseguibile, poi installer, poi firma degli aggiornamenti).

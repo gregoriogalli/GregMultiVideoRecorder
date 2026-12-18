@@ -1,0 +1,13 @@
+[package]
+name = "gvmr-core"
+description = "Registrazione sincronizzata di piu webcam e microfoni USB con FFmpeg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+gregcam-core.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

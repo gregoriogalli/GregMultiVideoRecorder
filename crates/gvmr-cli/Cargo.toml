@@ -1,0 +1,15 @@
+[package]
+name = "gvmr-cli"
+description = "Riga di comando di GregMultiVideoRecorder, per provare cattura e mappa USB"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "gvmr"
+path = "src/main.rs"
+
+[dependencies]
+gvmr-core = { path = "../gvmr-core" }
+serde_json.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

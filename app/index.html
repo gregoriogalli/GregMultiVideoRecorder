@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GregMultiVideoRecorder</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <nav id="tabs" role="tablist">
+      <button data-tab="record" class="active" role="tab">Registra</button>
+      <button data-tab="usb" role="tab">Mappa USB</button>
+      <button data-tab="prefs" role="tab">Preferenze</button>
+    </nav>
+    <main>
+      <section id="record" class="tab active">
+        <div class="card">
+          <h2>Camere</h2>
+          <div id="video-list"></div>
+        </div>
+        <div class="card">
+          <h2>Microfoni e ingressi audio</h2>
+          <div id="audio-list"></div>
+          <p class="hint">Ogni microfono diventa un file WAV a 48 kHz. L'audio di ogni microfono USB viene riallineato all'orologio del computer, così non va fuori sincrono nelle registrazioni lunghe. Per molti microfoni un'interfaccia audio con più ingressi resta la scelta più solida.</p>
+        </div>
+        <div id="usb-warning" class="card warnbox" hidden></div>
+        <div class="card">
+          <h2>Dove e come</h2>
+          <div class="row">
+            <input id="folder" type="text" aria-label="Cartella" />
+            <button id="folder-pick">Scegli</button>
+          </div>
+          <div class="row">
+            <select id="codec" aria-label="Codifica video"></select>
+          </div>
+          <p class="hint" id="codec-hint"></p>
+        </div>
+        <div class="card">
+          <div class="rec">
+            <button id="rec-button" class="primary">● Registra</button>
+            <span id="timer" class="timer">00:00:00</span>
+            <button id="open-folder" hidden>Apri cartella</button>
+          </div>
+          <ul id="track-status" class="tracks"></ul>
+        </div>
+      </section>
+      <section id="usb" class="tab">
+        <div class="card">
+          <h2>Banda per bus USB</h2>
+          <p class="hint">Le camere sullo stesso bus si dividono la banda. Una webcam USB 2.0 può riservarne metà anche in MJPEG: se un bus è pieno, sposta una camera su una porta di un altro controller (spesso le porte sul retro e quelle frontali sono controller diversi) o abbassa risoluzione e fotogrammi.</p>
+          <div id="bus-list"></div>
+        </div>
+      </section>
+      <section id="prefs" class="tab">
+        <div class="card">
+          <h2>Lingua</h2>
+          <select id="pref-lang">
+            <option value="auto">Automatica (lingua del sistema)</option>
+            <option value="it">Italiano</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div class="card">
+          <h2>FFmpeg</h2>
+          <p class="hint" id="ffmpeg-info">-</p>
+        </div>
+        <div class="card">
+          <h2>Aggiornamenti</h2>
+          <p class="hint" id="update-info">Versione installata: -</p>
+          <label class="check"><input type="checkbox" id="pref-update-check" checked /> Controlla all'avvio</label>
+          <div class="row">
+            <button id="update-check">Cerca aggiornamenti</button>
+            <button id="update-install" class="primary" hidden>Installa e riavvia</button>
+          </div>
+        </div>
+        <div class="card credits">
+          <p class="support">Supportami seguendomi su:</p>
+          <a href="https://youtube.com/@gregoriogalli" class="ext">youtube.com/@gregoriogalli</a>
+          <a href="https://gregoriogalli.substack.com" class="ext">gregoriogalli.substack.com</a>
+          <a href="https://instagram.com/gregoriogalli" class="ext">instagram.com/gregoriogalli</a>
+          <p class="support free">È GRATIS!</p>
+          <p class="hint" id="app-version">Versione - beta</p>
+        </div>
+      </section>
+    </main>
+    <footer id="status" role="status"></footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

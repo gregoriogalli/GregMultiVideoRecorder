@@ -1,0 +1,60 @@
+GregMultiVideoRecorder per Windows - Installazione
+==================================================
+
+Scarica GregMultiVideoRecorder_x.y.z_x64-setup.exe (consigliato) oppure il file .msi
+dalla pagina delle release: https://github.com/gregoriogalli/GregMultiVideoRecorder/releases
+
+Avviso di SmartScreen ("Windows ha protetto il PC")
+---------------------------------------------------
+Finché gli installer non sono firmati, SmartScreen può mostrare un avviso.
+Clicca "Ulteriori informazioni" e poi "Esegui comunque".
+
+Smart App Control ("Controllo intelligente delle app ha bloccato...")
+---------------------------------------------------------------------
+Se sul PC è attivo Smart App Control, Windows blocca le app non firmate e
+non permette eccezioni per la singola app. Le possibilità sono:
+- aspettare la versione firmata (la firma con certificato open source è in arrivo);
+- oppure disattivare temporaneamente Smart App Control da Sicurezza di Windows >
+  Controllo app e browser > Impostazioni di Controllo intelligente delle app,
+  installare e provare GregMultiVideoRecorder, e poi riattivarlo dallo stesso punto
+  (con gli aggiornamenti recenti di Windows si può riattivare senza reinstallare).
+
+Dopo l'installazione
+--------------------
+Al primo avvio Windows può chiedere il permesso di usare camere e microfoni:
+rispondi Sì, altrimenti le sorgenti non compaiono.
+Si disinstalla da Impostazioni > App > App installate.
+
+GregMultiVideoRecorder è open source (licenza Apache 2.0): https://github.com/gregoriogalli/GregMultiVideoRecorder
+Autore: Gregorio Galli - youtube.com/@gregoriogalli - gregoriogalli.substack.com
+
+
+GregMultiVideoRecorder for Windows - Installation
+=================================================
+
+Download GregMultiVideoRecorder_x.y.z_x64-setup.exe (recommended) or the .msi file
+from the releases page: https://github.com/gregoriogalli/GregMultiVideoRecorder/releases
+
+SmartScreen warning ("Windows protected your PC")
+-------------------------------------------------
+Until the installers are signed, SmartScreen may show a warning.
+Click "More info" and then "Run anyway".
+
+Smart App Control ("Smart App Control blocked...")
+--------------------------------------------------
+If Smart App Control is on, Windows blocks unsigned apps and does not allow
+exceptions for a single app. Your options are:
+- wait for the signed version (signing with an open source certificate is on its way);
+- or temporarily turn off Smart App Control in Windows Security >
+  App & browser control > Smart App Control settings, install and try GregMultiVideoRecorder,
+  then turn it back on from the same place (recent Windows updates allow
+  turning it back on without reinstalling).
+
+After installation
+------------------
+On first launch Windows may ask for permission to use cameras and microphones:
+answer Yes, otherwise the sources do not show up.
+Uninstall it from Settings > Apps > Installed apps.
+
+GregMultiVideoRecorder is open source (Apache 2.0 license): https://github.com/gregoriogalli/GregMultiVideoRecorder
+Author: Gregorio Galli - youtube.com/@gregoriogalli - gregoriogalli.substack.com
