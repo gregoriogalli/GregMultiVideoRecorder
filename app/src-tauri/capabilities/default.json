@@ -8,7 +8,7 @@
     "updater:default",
     "process:allow-restart",
     "opener:allow-open-url",
-    "opener:allow-open-path",
+    { "identifier": "opener:allow-open-path", "allow": [{ "path": "**" }] },
     "dialog:allow-open"
   ]
 }

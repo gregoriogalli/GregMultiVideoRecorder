@@ -291,7 +291,13 @@ pub fn finalize(folder: &Path, recorded: &[(Track, PathBuf)], sample_rate: u32, 
             offset: 0.0,
             error: None,
         };
-        let result = start_time(raw).and_then(|start| {
+        let result = start_time(raw)
+            .map_err(|e| match last_line(&raw.with_extension("log")) {
+                // L'ultima riga del log di FFmpeg spiega quasi sempre perche il file e vuoto.
+                Some(l) => Error::Ffmpeg(format!("nessun fotogramma registrato ({l})")),
+                None => e,
+            })
+            .and_then(|start| {
             entry.start_epoch = start;
             let out = match track.source.kind {
                 SourceKind::Video => {

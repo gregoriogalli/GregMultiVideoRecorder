@@ -65,6 +65,22 @@ fn fps_arg(fps: f32) -> String {
 
 /// Su Mac AVFoundation consegna sempre frame decompressi: niente copia diretta.
 pub fn effective_codec(track: &Track) -> VideoCodec {
+    match chosen_codec(track) {
+        VideoCodec::Encoder(name) if name.starts_with("h264_") && too_big_for_h264(track) => {
+            // Oltre 4096x2304 molti encoder H.264 hardware (VideoToolbox in testa)
+            // rifiutano il fotogramma: HEVC arriva a 8192x4320.
+            VideoCodec::Encoder(name.replacen("h264_", "hevc_", 1))
+        }
+        c => c,
+    }
+}
+
+/// Fotogramma oltre il limite comune degli encoder H.264 hardware (4096x2304).
+fn too_big_for_h264(track: &Track) -> bool {
+    track.mode.as_ref().is_some_and(|m| m.width > 4096 || m.height > 2304)
+}
+
+fn chosen_codec(track: &Track) -> VideoCodec {
     let fallback = || VideoCodec::Encoder(track.fallback_encoder.clone().unwrap_or_else(|| default_encoder().into()));
     match (&track.codec, track.source.input.format.as_str()) {
         (VideoCodec::Copy, "avfoundation") => {
@@ -256,6 +272,16 @@ mod tests {
     fn mac_never_copies() {
         let t = track("avfoundation", "0:none", SourceKind::Video, mjpeg(), VideoCodec::Copy);
         assert_eq!(effective_codec(&t), VideoCodec::Encoder("h264_videotoolbox".into()));
+    }
+
+    #[test]
+    fn big_frames_use_hevc() {
+        let mut t = track("avfoundation", "0:none", SourceKind::Video, mjpeg(), VideoCodec::Copy);
+        if let Some(m) = t.mode.as_mut() {
+            m.width = 4000;
+            m.height = 3000;
+        }
+        assert_eq!(effective_codec(&t), VideoCodec::Encoder("hevc_videotoolbox".into()));
     }
 
     #[test]
