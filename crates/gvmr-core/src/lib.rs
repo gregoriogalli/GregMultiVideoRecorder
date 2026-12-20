@@ -17,6 +17,7 @@ pub mod encoders;
 mod error;
 pub mod ffmpeg;
 pub mod model;
+pub mod monitor;
 pub mod plan;
 pub mod session;
 pub mod timecode;

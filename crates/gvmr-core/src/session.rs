@@ -9,14 +9,137 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::plan::{ffmpeg_args, raw_path, Plan, Track};
+use crate::monitor::{spawn_reader, Sink};
+use crate::plan::{ffmpeg_args, raw_path, Plan, Preview, Track};
 use crate::{ffmpeg, timecode, Error, Result, SourceKind};
 
 struct Running {
     track: Track,
     raw: PathBuf,
+    log: PathBuf,
     child: Child,
     stdin: Option<ChildStdin>,
+}
+
+/// Lancia FFmpeg per una traccia: registra in `out` se c'e, e manda anteprima
+/// o livello a `sink` se c'e.
+fn spawn_track(
+    track: &Track,
+    out: Option<&Path>,
+    log: &Path,
+    sample_rate: u32,
+    sink: Option<&Sink>,
+    preview: Preview,
+) -> Result<Running> {
+    let args = ffmpeg_args(track, out, sample_rate, sink.map(|_| preview));
+    let mut cmd = ffmpeg::command()?;
+    cmd.args(&args)
+        .stdin(Stdio::piped())
+        .stdout(if sink.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stderr(File::create(log)?);
+    let mut child = cmd.spawn()?;
+    let stdin = child.stdin.take();
+    if let (Some(sink), Some(stdout)) = (sink, child.stdout.take()) {
+        spawn_reader(track.source.kind, track.source.id.clone(), stdout, sink.clone());
+    }
+    Ok(Running { track: track.clone(), raw: out.map(Path::to_path_buf).unwrap_or_default(), log: log.to_path_buf(), child, stdin })
+}
+
+/// Chiede a ogni FFmpeg di chiudere ("q"), aspetta fino a `wait`, poi termina chi resta.
+fn stop_all(running: &mut [Running], wait: Duration) {
+    for r in running.iter_mut() {
+        if let Some(mut stdin) = r.stdin.take() {
+            let _ = stdin.write_all(b"q\n");
+        }
+    }
+    let deadline = Instant::now() + wait;
+    for r in running.iter_mut() {
+        loop {
+            match r.child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+                _ => {
+                    let _ = r.child.kill();
+                    let _ = r.child.wait();
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn status_of(r: &mut Running) -> TrackStatus {
+    let exited = r.child.try_wait().ok().flatten().map(|s| s.code().unwrap_or(-1));
+    TrackStatus {
+        source_id: r.track.source.id.clone(),
+        name: r.track.source.name.clone(),
+        file: r.raw.clone(),
+        bytes: std::fs::metadata(&r.raw).map(|m| m.len()).unwrap_or(0),
+        exited,
+        last_log: last_line(&r.log),
+    }
+}
+
+fn preview_for(track: &Track, focus: Option<&str>) -> Preview {
+    if focus == Some(track.source.id.as_str()) { Preview::LARGE } else { Preview::SMALL }
+}
+
+/// Solo anteprime e livelli, senza registrare: un processo per sorgente.
+pub struct Monitor {
+    running: Vec<Running>,
+    sample_rate: u32,
+    sink: Sink,
+    focus: Option<String>,
+}
+
+fn monitor_log(i: usize) -> PathBuf {
+    let dir = std::env::temp_dir().join("GregMultiVideoRecorder");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join(format!("anteprima-{i}.log"))
+}
+
+impl Monitor {
+    /// Le sorgenti che non si aprono non fermano le altre: lo dice `status()`.
+    pub fn start(tracks: &[Track], sample_rate: u32, sink: Sink, focus: Option<&str>) -> Monitor {
+        let running = tracks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| spawn_track(t, None, &monitor_log(i), sample_rate, Some(&sink), preview_for(t, focus)).ok())
+            .collect();
+        Monitor { running, sample_rate, sink, focus: focus.map(str::to_string) }
+    }
+
+    /// Cambia la camera ingrandita: riapre solo le due camere coinvolte.
+    pub fn set_focus(&mut self, focus: Option<&str>) {
+        let old = self.focus.take();
+        self.focus = focus.map(str::to_string);
+        for i in 0..self.running.len() {
+            let id = self.running[i].track.source.id.clone();
+            let involved = old.as_deref() == Some(id.as_str()) || focus == Some(id.as_str());
+            if !involved || self.running[i].track.source.kind != SourceKind::Video {
+                continue;
+            }
+            stop_all(std::slice::from_mut(&mut self.running[i]), Duration::from_secs(2));
+            let track = self.running[i].track.clone();
+            if let Ok(r) = spawn_track(&track, None, &monitor_log(i), self.sample_rate, Some(&self.sink), preview_for(&track, focus)) {
+                self.running[i] = r;
+            }
+        }
+    }
+
+    pub fn status(&mut self) -> Vec<TrackStatus> {
+        self.running.iter_mut().map(status_of).collect()
+    }
+
+    pub fn stop(mut self) {
+        stop_all(&mut self.running, Duration::from_secs(3));
+    }
+}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        stop_all(&mut self.running, Duration::from_secs(2));
+    }
 }
 
 pub struct Recorder {
@@ -64,23 +187,16 @@ pub fn apply_gregcam_profiles(tracks: &[Track]) -> Vec<String> {
 }
 
 impl Recorder {
-    pub fn start(plan: &Plan) -> Result<Self> {
+    /// Con `sink` le camere mandano anche l'anteprima e i microfoni il livello.
+    /// `focus`: la camera ingrandita, con l'anteprima grande.
+    pub fn start(plan: &Plan, sink: Option<Sink>, focus: Option<&str>) -> Result<Self> {
         std::fs::create_dir_all(&plan.folder)?;
         let started_at = chrono::Local::now();
         let mut running = Vec::new();
         for (i, track) in plan.tracks.iter().enumerate() {
             let raw = raw_path(&plan.folder, i, track);
-            let log = File::create(raw.with_extension("log"))?;
-            let args = ffmpeg_args(track, &raw, plan.sample_rate);
-            let spawned = ffmpeg::command().and_then(|mut cmd| {
-                cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log);
-                cmd.spawn().map_err(Error::from)
-            });
-            match spawned {
-                Ok(mut child) => {
-                    let stdin = child.stdin.take();
-                    running.push(Running { track: track.clone(), raw, child, stdin });
-                }
+            match spawn_track(track, Some(&raw), &raw.with_extension("log"), plan.sample_rate, sink.as_ref(), preview_for(track, focus)) {
+                Ok(r) => running.push(r),
                 Err(e) => {
                     // Se una sorgente non parte fermiamo tutto: meglio saperlo subito.
                     let mut r = Recorder { folder: plan.folder.clone(), started_at, sample_rate: plan.sample_rate, running };
@@ -93,44 +209,13 @@ impl Recorder {
     }
 
     pub fn status(&mut self) -> Vec<TrackStatus> {
-        self.running
-            .iter_mut()
-            .map(|r| {
-                let exited = r.child.try_wait().ok().flatten().map(|s| s.code().unwrap_or(-1));
-                TrackStatus {
-                    source_id: r.track.source.id.clone(),
-                    name: r.track.source.name.clone(),
-                    file: r.raw.clone(),
-                    bytes: std::fs::metadata(&r.raw).map(|m| m.len()).unwrap_or(0),
-                    exited,
-                    last_log: last_line(&r.raw.with_extension("log")),
-                }
-            })
-            .collect()
+        self.running.iter_mut().map(status_of).collect()
     }
 
-    /// Chiede a ogni FFmpeg di chiudere il file ("q"), aspetta fino a 10
-    /// secondi, poi termina chi non ha finito.
+    /// Chiede a ogni FFmpeg di chiudere il file, aspetta fino a 10 secondi,
+    /// poi termina chi non ha finito.
     pub fn stop(mut self) -> Result<Vec<(Track, PathBuf)>> {
-        for r in &mut self.running {
-            if let Some(mut stdin) = r.stdin.take() {
-                let _ = stdin.write_all(b"q\n");
-            }
-        }
-        let deadline = Instant::now() + Duration::from_secs(10);
-        for r in &mut self.running {
-            loop {
-                match r.child.try_wait() {
-                    Ok(Some(_)) => break,
-                    Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-                    _ => {
-                        let _ = r.child.kill();
-                        let _ = r.child.wait();
-                        break;
-                    }
-                }
-            }
-        }
+        stop_all(&mut self.running, Duration::from_secs(10));
         Ok(self.running.drain(..).map(|r| (r.track, r.raw)).collect())
     }
 

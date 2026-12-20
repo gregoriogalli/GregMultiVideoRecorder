@@ -43,6 +43,16 @@ const EN: Record<string, string> = {
   "registra": "recording",
   "fermata ({0})": "stopped ({0})",
   "Seleziona almeno una sorgente": "Select at least one source",
+  // Anteprime
+  "Clic per ingrandire": "Click to enlarge",
+  "In attesa dell'immagine...": "Waiting for the image...",
+  "Camera non disponibile: {0}": "Camera not available: {0}",
+  "Saturazione": "Clipping",
+  "Anteprima a 1280 pixel per regolare fuoco ed esposizione": "1280-pixel preview to adjust focus and exposure",
+  "Dimensione reale": "Actual size",
+  "Chiudi": "Close",
+  "Clic su un'immagine per ingrandirla. Le anteprime sono a bassa risoluzione per non pesare sul computer: quella ingrandita sale a 1280 pixel.":
+    "Click an image to enlarge it. Previews are low resolution to keep the load on the computer down: the enlarged one goes up to 1280 pixels.",
   // Mappa USB
   "Banda per bus USB": "Bandwidth per USB bus",
   "Le camere sullo stesso bus si dividono la banda. Una webcam USB 2.0 può riservarne metà anche in MJPEG: se un bus è pieno, sposta una camera su una porta di un altro controller (spesso le porte sul retro e quelle frontali sono controller diversi) o abbassa risoluzione e fotogrammi.":

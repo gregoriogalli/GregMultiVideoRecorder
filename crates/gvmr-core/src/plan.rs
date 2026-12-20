@@ -81,14 +81,36 @@ pub fn default_encoder() -> &'static str {
     "mpeg4"
 }
 
+/// Anteprima di una camera: JPEG su stdout a questa larghezza e frequenza.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preview {
+    pub width: u32,
+    pub fps: u32,
+}
+
+impl Preview {
+    /// Miniatura per tenere d'occhio tutte le camere.
+    pub const SMALL: Preview = Preview { width: 480, fps: 6 };
+    /// Camera ingrandita, per regolare fuoco ed esposizione.
+    pub const LARGE: Preview = Preview { width: 1280, fps: 15 };
+}
+/// Livello audio: mono a 16 kHz, 16 bit, su stdout.
+pub const METER_RATE: u32 = 16_000;
+
 /// Argomenti di FFmpeg (senza il nome del programma) per una traccia.
-pub fn ffmpeg_args(track: &Track, out: &Path, sample_rate: u32) -> Vec<String> {
-    let mut a = s(&["-hide_banner", "-loglevel", "warning", "-y"]);
+///
+/// - `out`: file di registrazione, se si registra.
+/// - `monitor`: se c'e, aggiunge una seconda uscita su stdout (anteprima JPEG per le
+///   camere, PCM mono per i microfoni), cosi lo stesso processo che apre il
+///   dispositivo alimenta schermo e indicatore: una camera non si puo aprire
+///   due volte.
+pub fn ffmpeg_args(track: &Track, out: Option<&Path>, sample_rate: u32, monitor: Option<Preview>) -> Vec<String> {
+    let mut a = s(&["-hide_banner", "-loglevel", "warning", "-y", "-nostats"]);
     let input = &track.source.input;
     match track.source.kind {
         SourceKind::Video => {
             let codec = effective_codec(track);
-            if let VideoCodec::Encoder(name) = &codec {
+            if let (Some(_), VideoCodec::Encoder(name)) = (out, &codec) {
                 a.extend(encoders::hw_setup(name).0);
             }
             a.extend(s(&["-thread_queue_size", "1024", "-use_wallclock_as_timestamps", "1", "-f", &input.format]));
@@ -128,21 +150,30 @@ pub fn ffmpeg_args(track: &Track, out: &Path, sample_rate: u32) -> Vec<String> {
                 }
             }
             let device = if input.format == "dshow" { format!("video={}", input.device) } else { input.device.clone() };
-            a.extend(["-i".into(), device]);
-            // Base dei tempi al millesimo (come il MKV): con -copyts e l'ora di sistema
-            // la base 1/fps arrotonderebbe due fotogrammi vicini allo stesso istante;
-            // vfr scarta solo i rari fotogrammi con lo stesso millesimo.
-            a.extend(s(&["-map", "0:v:0", "-copyts", "-fps_mode", "vfr", "-enc_time_base", "1/1000"]));
-            match &codec {
-                VideoCodec::Copy => a.extend(s(&["-c:v", "copy"])),
-                VideoCodec::Encoder(name) => {
-                    a.extend(["-vf".into(), encoders::hw_setup(name).1]);
-                    a.extend(["-c:v".into(), name.clone()]);
-                    a.extend(encoders::encoder_args(name));
-                    // Un fotogramma chiave ogni 2 secondi: tagli e sincronia piu facili.
-                    let fps = track.mode.as_ref().and_then(|m| m.fps).unwrap_or(30.0);
-                    a.extend(["-g".into(), ((fps * 2.0).round() as u32).to_string()]);
+            a.extend(["-i".into(), device, "-copyts".into()]);
+            if let Some(out) = out {
+                // Base dei tempi al millesimo (come il MKV): con -copyts e l'ora di sistema
+                // la base 1/fps arrotonderebbe due fotogrammi vicini allo stesso istante;
+                // vfr scarta solo i rari fotogrammi con lo stesso millesimo.
+                a.extend(s(&["-map", "0:v:0", "-fps_mode", "vfr", "-enc_time_base", "1/1000"]));
+                match &codec {
+                    VideoCodec::Copy => a.extend(s(&["-c:v", "copy"])),
+                    VideoCodec::Encoder(name) => {
+                        a.extend(["-vf".into(), encoders::hw_setup(name).1]);
+                        a.extend(["-c:v".into(), name.clone()]);
+                        a.extend(encoders::encoder_args(name));
+                        // Un fotogramma chiave ogni 2 secondi: tagli e sincronia piu facili.
+                        let fps = track.mode.as_ref().and_then(|m| m.fps).unwrap_or(30.0);
+                        a.extend(["-g".into(), ((fps * 2.0).round() as u32).to_string()]);
+                    }
                 }
+                a.extend(s(&["-f", "matroska"]));
+                a.push(out.display().to_string());
+            }
+            if let Some(p) = monitor {
+                a.extend(s(&["-map", "0:v:0", "-vf"]));
+                a.push(format!("fps={},scale='min({},iw)':-2", p.fps, p.width));
+                a.extend(s(&["-c:v", "mjpeg", "-q:v", "7", "-f", "mjpeg", "pipe:1"]));
             }
         }
         SourceKind::Audio => {
@@ -153,16 +184,22 @@ pub fn ffmpeg_args(track: &Track, out: &Path, sample_rate: u32) -> Vec<String> {
                 _ => {}
             }
             let device = if input.format == "dshow" { format!("audio={}", input.device) } else { input.device.clone() };
-            a.extend(["-i".into(), device]);
-            // aresample async: allunga o accorcia di pochissimo l'audio per seguire
-            // l'orologio di sistema, cosi un microfono USB col suo quarzo non deriva.
-            a.extend(s(&["-map", "0:a:0", "-copyts", "-af"]));
-            a.push(format!("aresample={sample_rate}:async=1000"));
-            a.extend(s(&["-c:a", "pcm_s24le"]));
+            a.extend(["-i".into(), device, "-copyts".into()]);
+            if let Some(out) = out {
+                // aresample async: allunga o accorcia di pochissimo l'audio per seguire
+                // l'orologio di sistema, cosi un microfono USB col suo quarzo non deriva.
+                a.extend(s(&["-map", "0:a:0", "-af"]));
+                a.push(format!("aresample={sample_rate}:async=1000"));
+                a.extend(s(&["-c:a", "pcm_s24le", "-f", "matroska"]));
+                a.push(out.display().to_string());
+            }
+            if monitor.is_some() {
+                a.extend(s(&["-map", "0:a:0", "-ac", "1", "-ar"]));
+                a.push(METER_RATE.to_string());
+                a.extend(s(&["-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]));
+            }
         }
     }
-    a.extend(s(&["-f", "matroska"]));
-    a.push(out.display().to_string());
     a
 }
 
@@ -198,9 +235,9 @@ mod tests {
     #[test]
     fn v4l2_copy() {
         let t = track("v4l2", "/dev/video0", SourceKind::Video, mjpeg(), VideoCodec::Copy);
-        let a = ffmpeg_args(&t, Path::new("/tmp/01.mkv"), 48000).join(" ");
+        let a = ffmpeg_args(&t, Some(Path::new("/tmp/01.mkv")), 48000, None).join(" ");
         assert!(a.contains("-use_wallclock_as_timestamps 1 -f v4l2 -input_format mjpeg -video_size 1920x1080 -framerate 30 -i /dev/video0"));
-        assert!(a.contains("-copyts"));
+        assert!(a.contains("-i /dev/video0 -copyts"));
         assert!(a.contains("-c:v copy"));
         assert!(a.ends_with("-f matroska /tmp/01.mkv"));
     }
@@ -208,7 +245,7 @@ mod tests {
     #[test]
     fn dshow_hardware() {
         let t = track("dshow", "WEB CAM", SourceKind::Video, mjpeg(), VideoCodec::Encoder("h264_nvenc".into()));
-        let a = ffmpeg_args(&t, Path::new("o.mkv"), 48000).join(" ");
+        let a = ffmpeg_args(&t, Some(Path::new("o.mkv")), 48000, None).join(" ");
         assert!(a.contains("-vcodec mjpeg"));
         assert!(a.contains("-i video=WEB CAM"));
         assert!(a.contains("-c:v h264_nvenc"));
@@ -224,10 +261,23 @@ mod tests {
     #[test]
     fn audio_resamples_on_wallclock() {
         let t = track("alsa", "plughw:CARD=Yeti,DEV=0", SourceKind::Audio, None, VideoCodec::Copy);
-        let a = ffmpeg_args(&t, Path::new("o.mka"), 48000).join(" ");
+        let a = ffmpeg_args(&t, Some(Path::new("o.mka")), 48000, None).join(" ");
         assert!(a.contains("-use_wallclock_as_timestamps 1 -f alsa -sample_rate 48000 -i plughw:CARD=Yeti,DEV=0"));
         assert!(a.contains("aresample=48000:async=1000"));
         assert!(a.contains("pcm_s24le"));
+    }
+
+    #[test]
+    fn monitor_only_and_both() {
+        let t = track("v4l2", "/dev/video0", SourceKind::Video, mjpeg(), VideoCodec::Copy);
+        let only = ffmpeg_args(&t, None, 48000, Some(Preview::SMALL)).join(" ");
+        assert!(!only.contains("matroska"));
+        assert!(only.ends_with("-vf fps=6,scale='min(480,iw)':-2 -c:v mjpeg -q:v 7 -f mjpeg pipe:1"));
+        let both = ffmpeg_args(&t, Some(Path::new("o.mkv")), 48000, Some(Preview::SMALL)).join(" ");
+        assert!(both.find("o.mkv").unwrap() < both.find("pipe:1").unwrap());
+        let mic = track("alsa", "plughw:CARD=Yeti,DEV=0", SourceKind::Audio, None, VideoCodec::Copy);
+        let m = ffmpeg_args(&mic, None, 48000, Some(Preview::SMALL)).join(" ");
+        assert!(m.ends_with("-map 0:a:0 -ac 1 -ar 16000 -c:a pcm_s16le -f s16le pipe:1"));
     }
 
     #[test]

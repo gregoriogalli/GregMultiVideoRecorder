@@ -1,6 +1,7 @@
 //! Elenco delle sorgenti: camere (da gregcam-core, cosi gli id coincidono con
 //! quelli dei profili di GregCam) e ingressi audio.
 
+pub mod ioreg;
 #[cfg(target_os = "linux")]
 mod linux;
 mod listing;
@@ -56,6 +57,7 @@ pub fn demo_sources() -> Vec<Source> {
 pub fn list_cameras() -> Result<Vec<Source>> {
     let cams = gregcam_core::list_cameras()?;
     let listed = ffmpeg_listing(SourceKind::Video);
+    let usb_tree = mac_usb_tree();
     let mut out = Vec::new();
     for (i, cam) in cams.iter().enumerate() {
         let modes = gregcam_core::video_modes(&cam.id).unwrap_or_default();
@@ -66,7 +68,7 @@ pub fn list_cameras() -> Result<Vec<Source>> {
             name: cam.name.clone(),
             vendor_id: cam.vendor_id,
             product_id: cam.product_id,
-            usb: usb_location(&cam.id),
+            usb: usb_location(&cam.id, &usb_tree),
             input,
             modes,
             audio: None,
@@ -83,9 +85,16 @@ pub fn list_audio() -> Result<Vec<Source>> {
     #[cfg(not(target_os = "linux"))]
     {
         let format = if cfg!(target_os = "macos") { "avfoundation" } else { "dshow" };
+        let usb_tree = mac_usb_tree();
         Ok(ffmpeg_listing(SourceKind::Audio)
             .into_iter()
             .map(|d| Source {
+                // Su Mac un microfono USB si riconosce dal nome del prodotto.
+                usb: usb_tree
+                    .iter()
+                    .filter(|u| !u.controller && !u.name.is_empty())
+                    .find(|u| d.name.contains(&u.name) || u.name.contains(&d.name))
+                    .and_then(|u| ioreg::location_of(u, &usb_tree)),
                 id: format!("audio:{}", d.alt_name.clone().unwrap_or_else(|| d.name.clone())),
                 kind: SourceKind::Audio,
                 name: d.name.clone(),
@@ -96,7 +105,6 @@ pub fn list_audio() -> Result<Vec<Source>> {
                     device: if format == "avfoundation" { format!(":{}", d.index) } else { d.alt_name.unwrap_or(d.name) },
                     device_number: 0,
                 },
-                usb: None,
                 modes: vec![],
                 audio: None,
             })
@@ -151,16 +159,32 @@ fn video_input(
     }
 }
 
+/// Albero USB del Mac (vuoto sugli altri sistemi).
+fn mac_usb_tree() -> Vec<ioreg::IoregDevice> {
+    if !cfg!(target_os = "macos") {
+        return vec![];
+    }
+    std::process::Command::new("ioreg")
+        .args(["-p", "IOUSB", "-l", "-w0"])
+        .output()
+        .map(|o| ioreg::parse(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
 #[allow(unused_variables)]
-fn usb_location(camera_id: &str) -> Option<crate::UsbLocation> {
+fn usb_location(camera_id: &str, mac_tree: &[ioreg::IoregDevice]) -> Option<crate::UsbLocation> {
     #[cfg(target_os = "linux")]
     {
         let dev = std::fs::canonicalize(camera_id).ok()?;
         let name = dev.file_name()?.to_str()?.to_string();
         linux::usb_location(&std::path::Path::new("/sys/class/video4linux").join(name).join("device"))
     }
-    // Da fare: Windows con SetupAPI (catena dei genitori), Mac con il locationID di IOKit.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        ioreg::find_camera(camera_id, mac_tree).and_then(|d| ioreg::location_of(d, mac_tree))
+    }
+    // Da fare: Windows con SetupAPI (catena dei genitori fino al controller).
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         None
     }

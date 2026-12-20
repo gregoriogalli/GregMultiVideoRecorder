@@ -3,6 +3,7 @@
 //!   gvmr list                      camere e microfoni
 //!   gvmr usb                       mappa USB e banda con i modi migliori
 //!   gvmr encoders                  encoder video utilizzabili
+//!   gvmr monitor 5                 anteprime e livelli per 5 secondi (conta i fotogrammi)
 //!   gvmr record 10 [id ...]        registra 10 secondi (tutte le sorgenti se nessun id)
 //!       --out CARTELLA  --codec copy|NOME  --keep-raw
 //!
@@ -23,6 +24,7 @@ fn main() {
         Some("usb") => usb_map(),
         Some("encoders") => encoders(),
         Some("record") => record(&args[1..]),
+        Some("monitor") => monitor(&args[1..]),
         _ => {
             eprintln!("uso: gvmr list | usb | encoders | record SECONDI [id ...] [--out CARTELLA] [--codec copy|NOME] [--keep-raw]");
             std::process::exit(2);
@@ -123,7 +125,7 @@ fn record(args: &[String]) -> gvmr_core::Result<()> {
         sample_rate: 48_000,
     };
     println!("registro {secs} s in {}", plan.folder.display());
-    let mut rec = session::Recorder::start(&plan)?;
+    let mut rec = session::Recorder::start(&plan, None, None)?;
     let mut reported = std::collections::HashSet::new();
     for _ in 0..secs {
         std::thread::sleep(Duration::from_secs(1));
@@ -140,5 +142,47 @@ fn record(args: &[String]) -> gvmr_core::Result<()> {
     let recorded = rec.stop()?;
     let manifest = session::finalize(&folder, &recorded, rate, keep_raw)?;
     println!("{}", serde_json::to_string_pretty(&manifest)?);
+    Ok(())
+}
+
+fn monitor(args: &[String]) -> gvmr_core::Result<()> {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+    let secs: u64 = args.first().and_then(|s| s.parse().ok()).unwrap_or(5);
+    let sources = devices::list_sources()?;
+    let tracks: Vec<Track> = sources
+        .iter()
+        .map(|s| Track { source: s.clone(), mode: default_mode(s), codec: VideoCodec::Copy, gregcam_profile: None, fallback_encoder: None })
+        .collect();
+    type Stats = BTreeMap<String, (usize, usize, f32)>;
+    let stats: Arc<Mutex<Stats>> = Default::default();
+    let st = stats.clone();
+    let sink: gvmr_core::monitor::Sink = Arc::new(move |ev| {
+        let mut m = st.lock().unwrap();
+        match ev {
+            gvmr_core::monitor::MonitorEvent::Frame { source_id, jpeg } => {
+                let e = m.entry(source_id).or_default();
+                e.0 += 1;
+                e.1 = jpeg.len();
+            }
+            gvmr_core::monitor::MonitorEvent::Level { source_id, peak_db, .. } => {
+                let e = m.entry(source_id).or_default();
+                e.0 += 1;
+                e.2 = peak_db;
+            }
+        }
+    });
+    let focus = sources.iter().find(|s| s.kind == SourceKind::Video).map(|s| s.id.clone());
+    let mut mon = session::Monitor::start(&tracks, 48_000, sink, focus.as_deref());
+    std::thread::sleep(Duration::from_secs(secs));
+    for st in mon.status() {
+        if let Some(code) = st.exited {
+            eprintln!("{} non disponibile ({code}): {}", st.name, st.last_log.unwrap_or_default());
+        }
+    }
+    mon.stop();
+    for (id, (n, bytes, peak)) in stats.lock().unwrap().iter() {
+        println!("{id}: {n} eventi, ultimo JPEG {bytes} byte, picco {peak:.1} dBFS");
+    }
     Ok(())
 }

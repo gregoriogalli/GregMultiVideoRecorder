@@ -12,13 +12,15 @@
 | Camere e profili | `gregcam-core` dal repository di GregCam (dipendenza git) | Stessi id camera: i profili di GregCam si applicano prima di registrare. Più avanti si può spostare in un repository "suite" separato. |
 | Banda USB | Stima della banda riservata per bus, avviso sopra il 75%, conferma sopra il 100% | Una webcam USB 2.0 può riservare fino a 24,6 MB/s anche in MJPEG; il bus ne concede circa 48. |
 | FFmpeg incluso | Windows e Linux: build statiche LGPL di BtbN. Mac: compilato in CI (universale, VideoToolbox), con cache | Nessuna build LGPL universale per Mac affidabile da scaricare. |
+| Anteprime e livelli | Seconda uscita dello stesso FFmpeg su stdout: JPEG per le camere (480 px a 6 fps, 1280 px a 15 fps per quella ingrandita), PCM mono 16 kHz per i microfoni (picco e RMS ogni 50 ms) | Una camera non si può aprire due volte. Le anteprime restano attive anche durante la registrazione, e le sorgenti non selezionate restano in anteprima. Ingrandire una camera la riapre per un istante, solo quando non registra. |
+| Posizione USB su Mac | `ioreg -p IOUSB`: il byte alto del locationID è il controller (ogni USB-C del MacBook ha il suo), USB 2 e USB 3 contati a parte | Abbinata alla camera con l'id di GregCam (vid, pid, seriale o location). |
 | Aggiornamenti | Stessa chiave di firma di GregCam (stesso secret `TAURI_SIGNING_PRIVATE_KEY`) | Una sola chiave per la suite. |
 
 ## Tappe
 
 1. **0.1 - fondamenta** (questa versione): elenco sorgenti, mappa USB su Linux, registrazione e timecode, app con Registra / Mappa USB / Preferenze, CI per i tre sistemi.
-2. **0.2 - prove vere**: camere di test (Elgato Facecam, Depstech, "WEB CAM") su MacGreg, WinSalotto, WinScrittoio e MintBook; posizione USB su Windows (SetupAPI) e Mac (IOKit); correzioni ai nomi dei dispositivi.
-3. **0.3 - comodità**: anteprima a bassa frequenza per inquadrare, VU meter dei microfoni, spazio disco stimato, pulsante "allinea" che taglia tutti i file allo stesso istante per chi non usa il timecode.
+2. **0.2 - prove vere e monitoraggio** (richiesta di Gregorio del 20/12): uno schermo per ogni camera collegata, ingrandibile per regolare; un indicatore di livello per ogni microfono; posizione USB su Mac. Prove con le camere di test (Elgato Facecam, Depstech, "WEB CAM", 12MP USB3) su MacGreg, WinSalotto, WinScrittoio e MintBook.
+3. **0.3 - comodità**: posizione USB su Windows (SetupAPI), spazio disco stimato, pulsante "allinea" che taglia tutti i file allo stesso istante per chi non usa il timecode.
 4. **Poi**: scorciatoie e comandi per Stream Deck come GregCam, firma Windows (Certum) e Apple, libreria della suite in un repository separato se serve a un terzo strumento.
 
 ## Cose da verificare sulle macchine di test

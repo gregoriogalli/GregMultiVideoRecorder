@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -88,7 +89,23 @@ async function renderSources() {
     }
     const c = choices.get(s.id)!;
     const row = document.createElement("div");
-    row.className = "source";
+    row.className = s.kind === "video" ? "source tile" : "source";
+    row.dataset.id = s.id;
+    if (s.kind === "video") {
+      const screen = document.createElement("div");
+      screen.className = "screen";
+      screen.title = t("Clic per ingrandire");
+      const img = document.createElement("img");
+      img.alt = "";
+      const last = lastFrames.get(s.id);
+      if (last) img.src = last;
+      const msg = document.createElement("span");
+      msg.className = "screen-msg";
+      msg.textContent = t("In attesa dell'immagine...");
+      screen.append(img, msg);
+      screen.addEventListener("click", () => openFocus(s.id));
+      row.append(screen);
+    }
     const box = document.createElement("input");
     box.type = "checkbox";
     box.checked = c.on;
@@ -121,6 +138,7 @@ async function renderSources() {
       modeSel.addEventListener("change", () => {
         c.mode = s.modes.find((m) => modeKey(m) === modeSel.value) ?? null;
         refreshUsb();
+        scheduleMonitor();
       });
       opts.append(modeSel);
       const profiles = await invoke<string[]>("gregcam_profiles", { cameraId: s.id }).catch(() => []);
@@ -136,6 +154,10 @@ async function renderSources() {
       row.append(opts);
       vlist.append(row);
     } else {
+      const meter = document.createElement("div");
+      meter.className = "meter";
+      meter.innerHTML = `<span class="rms"></span><span class="peak"></span><span class="clip" title="${t("Saturazione")}"></span>`;
+      row.append(meter);
       alist.append(row);
     }
   }
@@ -152,6 +174,92 @@ async function loadSources() {
   }
   await renderSources();
   await refreshUsb();
+  scheduleMonitor();
+}
+
+// ---------- Anteprime e livelli ----------
+
+const lastFrames = new Map<string, string>();
+let monitorTimer: number | undefined;
+let focusId: string | null = null;
+
+/** Tutte le camere e i microfoni collegati, anche quelli non selezionati per registrare. */
+function monitorChoices(): Choice[] {
+  return sources.map((s) => {
+    const c = choices.get(s.id);
+    return { source_id: s.id, mode: c?.mode ?? null, gregcam_profile: null };
+  });
+}
+
+/** Riapre le anteprime poco dopo l'ultima modifica, per non riaprire le camere a ogni clic. */
+function scheduleMonitor() {
+  if (recording) return;
+  clearTimeout(monitorTimer);
+  monitorTimer = window.setTimeout(() => {
+    invoke("start_monitor", { choices: monitorChoices() }).catch((e) => say(String(e), true));
+  }, 400);
+}
+
+function rowOf(id: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`.source[data-id="${CSS.escape(id)}"]`);
+}
+
+function onPreview(id: string, jpeg: string) {
+  const url = `data:image/jpeg;base64,${jpeg}`;
+  lastFrames.set(id, url);
+  const row = rowOf(id);
+  const img = row?.querySelector<HTMLImageElement>(".screen img");
+  if (img) {
+    img.src = url;
+    row!.querySelector(".screen")!.classList.add("live");
+  }
+  if (focusId === id) $<HTMLImageElement>("focus-img").src = url;
+}
+
+/** dBFS -> percentuale della barra (da -60 a 0 dB). */
+const dbToPct = (db: number) => Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+const clipUntil = new Map<string, number>();
+
+function onLevel(id: string, peak: number, rms: number) {
+  const meter = rowOf(id)?.querySelector<HTMLElement>(".meter");
+  if (!meter) return;
+  meter.querySelector<HTMLElement>(".rms")!.style.width = `${dbToPct(rms)}%`;
+  const p = meter.querySelector<HTMLElement>(".peak")!;
+  p.style.left = `calc(${dbToPct(peak)}% - 2px)`;
+  p.className = `peak ${peak > -3 ? "hot" : peak > -12 ? "warm" : ""}`;
+  if (peak > -0.5) clipUntil.set(id, Date.now() + 2000);
+  meter.querySelector(".clip")!.classList.toggle("on", (clipUntil.get(id) ?? 0) > Date.now());
+}
+
+async function pollMonitorStatus() {
+  const list = recording
+    ? await invoke<TrackStatus[] | null>("recording_status").catch(() => null)
+    : await invoke<TrackStatus[]>("monitor_status").catch(() => []);
+  for (const st of list ?? []) {
+    const row = rowOf(st.source_id);
+    const msg = row?.querySelector<HTMLElement>(".screen-msg");
+    if (msg && st.exited != null) {
+      msg.textContent = t("Camera non disponibile: {0}", st.last_log ?? String(st.exited));
+      row!.querySelector(".screen")!.classList.remove("live");
+    }
+  }
+}
+
+async function openFocus(id: string) {
+  const s = sources.find((x) => x.id === id);
+  focusId = id;
+  $("focus-name").textContent = s?.name ?? id;
+  const img = $<HTMLImageElement>("focus-img");
+  img.src = lastFrames.get(id) ?? "";
+  $("focus").hidden = false;
+  $("focus").classList.remove("actual");
+  await invoke("set_focus", { sourceId: id }).catch((e) => say(String(e), true));
+}
+
+async function closeFocus() {
+  focusId = null;
+  $("focus").hidden = true;
+  await invoke("set_focus", { sourceId: null }).catch(() => {});
 }
 
 async function refreshUsb() {
@@ -321,6 +429,7 @@ async function startStop() {
     btn.classList.remove("recording");
     $("open-folder").hidden = false;
     await renderSources();
+    scheduleMonitor();
   }
 }
 
@@ -378,6 +487,11 @@ function wire() {
     }),
   );
   $("rec-button").addEventListener("click", startStop);
+  $("focus-close").addEventListener("click", closeFocus);
+  $("focus-actual").addEventListener("click", () => $("focus").classList.toggle("actual"));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("focus").hidden) closeFocus();
+  });
   $("open-folder").addEventListener("click", () => lastFolder && openPath(lastFolder).catch((e) => say(String(e), true)));
   $("folder-pick").addEventListener("click", async () => {
     const dir = await openDialog({ directory: true, defaultPath: $<HTMLInputElement>("folder").value });
@@ -412,6 +526,11 @@ function wire() {
 async function init() {
   translatePage();
   wire();
+  await listen<{ source_id: string; jpeg: string }>("preview", (e) => onPreview(e.payload.source_id, e.payload.jpeg));
+  await listen<{ source_id: string; peak_db: number; rms_db: number }>("level", (e) =>
+    onLevel(e.payload.source_id, e.payload.peak_db, e.payload.rms_db),
+  );
+  window.setInterval(pollMonitorStatus, 2000);
   $<HTMLInputElement>("folder").value = localStorage.getItem("gvmr.folder") || (await invoke<string>("default_folder"));
   invoke<string>("ffmpeg_version")
     .then((v) => ($("ffmpeg-info").textContent = v))
