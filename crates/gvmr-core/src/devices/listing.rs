@@ -128,3 +128,40 @@ dummy: Immediate exit requested"#;
         assert_eq!(d[2].index, 1);
     }
 }
+
+/// Modalita che AVFoundation accetta davvero per una camera, lette dall'errore
+/// che FFmpeg stampa quando gli si chiede una modalita impossibile:
+/// "  1920x1080@[15.000000 30.000000]fps". Restituisce (larghezza, altezza, fps massimi).
+/// Su Mac sono spesso meno di quelle dichiarate dalla camera via USB.
+pub fn parse_avfoundation_modes(text: &str) -> Vec<(u32, u32, f32)> {
+    let mut out: Vec<(u32, u32, f32)> = Vec::new();
+    for line in text.lines() {
+        let l = strip_prefix(line);
+        let Some((size, rest)) = l.split_once("@[") else { continue };
+        let Some((w, h)) = size.trim().split_once('x') else { continue };
+        let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) else { continue };
+        let Some(range) = rest.split(']').next() else { continue };
+        let Some(max) = range.split_whitespace().filter_map(|v| v.parse::<f32>().ok()).reduce(f32::max) else { continue };
+        match out.iter_mut().find(|m| m.0 == w && m.1 == h) {
+            Some(m) => m.2 = m.2.max(max),
+            None => out.push((w, h, max)),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod avf_mode_tests {
+    use super::*;
+
+    #[test]
+    fn reads_supported_modes() {
+        let text = "[avfoundation @ 0x759b020000] Selected framerate (60.000000) is not supported by the device.
+[avfoundation @ 0x759b020000] Supported modes:
+[avfoundation @ 0x759b020000]   1920x1080@[15.000000 30.000000]fps
+[avfoundation @ 0x759b020000]   1280x720@[15.000000 30.000000]fps
+[avfoundation @ 0x759b020000]   640x480@[15.000000 30.000000]fps
+[in#0 @ 0x759ac10000] Error opening input: Input/output error";
+        assert_eq!(parse_avfoundation_modes(text), vec![(1920, 1080, 30.0), (1280, 720, 30.0), (640, 480, 30.0)]);
+    }
+}

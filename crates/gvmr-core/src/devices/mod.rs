@@ -60,8 +60,13 @@ pub fn list_cameras() -> Result<Vec<Source>> {
     let usb_tree = mac_usb_tree();
     let mut out = Vec::new();
     for (i, cam) in cams.iter().enumerate() {
-        let modes = gregcam_core::video_modes(&cam.id).unwrap_or_default();
+        let mut modes = gregcam_core::video_modes(&cam.id).unwrap_or_default();
         let Some(input) = video_input(cam, i, &cams, &listed) else { continue };
+        if input.format == "avfoundation" {
+            if let Some(m) = avfoundation_modes(&input.device, &modes) {
+                modes = m;
+            }
+        }
         out.push(Source {
             id: cam.id.clone(),
             kind: SourceKind::Video,
@@ -75,6 +80,36 @@ pub fn list_cameras() -> Result<Vec<Source>> {
         });
     }
     Ok(out)
+}
+
+/// Su Mac la camera si apre solo nelle modalita che AVFoundation espone, spesso
+/// meno di quelle dichiarate via USB (una 12 MP puo fermarsi a 1920x1080).
+/// Le chiediamo a FFmpeg con una modalita impossibile: risponde con l'elenco vero.
+/// Il formato sul filo resta quello USB della stessa misura, per la stima di banda.
+fn avfoundation_modes(device: &str, usb_modes: &[crate::VideoMode]) -> Option<Vec<crate::VideoMode>> {
+    let text = crate::ffmpeg::run_collect(&[
+        "-hide_banner", "-f", "avfoundation", "-video_size", "1x1", "-framerate", "1", "-i", device,
+    ])
+    .ok()?;
+    let found = listing::parse_avfoundation_modes(&text);
+    if found.is_empty() {
+        return None;
+    }
+    let any_compressed = usb_modes.iter().any(|m| crate::usb::is_compressed(&m.format));
+    Some(
+        found
+            .into_iter()
+            .map(|(width, height, fps)| {
+                let same = || usb_modes.iter().filter(|m| m.width == width && m.height == height);
+                let format = same()
+                    .find(|m| crate::usb::is_compressed(&m.format))
+                    .or_else(|| same().next())
+                    .map(|m| m.format.clone())
+                    .unwrap_or_else(|| if any_compressed { "MJPG".into() } else { "YUYV".into() });
+                crate::VideoMode { width, height, fps: Some(fps), format }
+            })
+            .collect(),
+    )
 }
 
 pub fn list_audio() -> Result<Vec<Source>> {
