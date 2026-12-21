@@ -50,8 +50,8 @@ let recording = false;
 const offIds = new Set<string>(JSON.parse(localStorage.getItem("gvmr.off") || "[]"));
 const saveOff = () => localStorage.setItem("gvmr.off", JSON.stringify([...offIds]));
 /** Impostazioni di ogni sorgente (modalita video, profilo GregCam), ricordate tra un uso e l'altro. */
-const prefs: Record<string, { mode?: string; profile?: string | null }> = JSON.parse(localStorage.getItem("gvmr.prefs") || "{}");
-function savePref(id: string, p: { mode?: string; profile?: string | null }) {
+const prefs: Record<string, { mode?: string; profile?: string | null; bad?: string[] }> = JSON.parse(localStorage.getItem("gvmr.prefs") || "{}");
+function savePref(id: string, p: { mode?: string; profile?: string | null; bad?: string[] }) {
   prefs[id] = { ...prefs[id], ...p };
   localStorage.setItem("gvmr.prefs", JSON.stringify(prefs));
 }
@@ -75,6 +75,9 @@ function currentChoices(): Choice[] {
     });
 }
 
+/** Modalita della sorgente, senza quelle in cui la camera non ha mai mandato immagini. */
+const usableModes = (s: Source) => s.modes.filter((m) => !prefs[s.id]?.bad?.includes(modeKey(m)));
+
 /** Modi ordinati: prima i compressi, poi risoluzione e fps decrescenti. */
 function sortedModes(modes: VideoMode[]): VideoMode[] {
   const compressed = (m: VideoMode) => /MJP|JPEG|H26|AVC|HEVC/i.test(m.format);
@@ -96,10 +99,10 @@ async function renderSources() {
   for (const s of sources) {
     if (!choices.has(s.id)) {
       const mode = s.kind === "video" ? await invoke<VideoMode | null>("suggested_mode", { sourceId: s.id, minFps: 24 }) : null;
-      const saved = s.modes.find((m) => modeKey(m) === prefs[s.id]?.mode);
+      const saved = usableModes(s).find((m) => modeKey(m) === prefs[s.id]?.mode);
       choices.set(s.id, {
         on: !offIds.has(s.id),
-        mode: saved ?? mode ?? sortedModes(s.modes)[0] ?? null,
+        mode: saved ?? (mode && usableModes(s).some((m) => modeKey(m) === modeKey(mode)) ? mode : null) ?? sortedModes(usableModes(s))[0] ?? null,
         profile: prefs[s.id]?.profile ?? null,
       });
     }
@@ -146,7 +149,7 @@ async function renderSources() {
       opts.className = "opts";
       const modeSel = document.createElement("select");
       modeSel.setAttribute("aria-label", t("Modo video"));
-      for (const m of sortedModes(s.modes)) {
+      for (const m of sortedModes(usableModes(s))) {
         const o = new Option(modeLabel(m), modeKey(m));
         o.selected = c.mode != null && modeKey(m) === modeKey(c.mode);
         modeSel.add(o);
@@ -273,6 +276,7 @@ function scheduleMonitor() {
   if (recording) return;
   clearTimeout(monitorTimer);
   monitorTimer = window.setTimeout(() => {
+    monitorSince = Date.now();
     invoke("start_monitor", { choices: monitorChoices() }).catch((e) => say(String(e), true));
   }, 400);
 }
@@ -281,7 +285,14 @@ function rowOf(id: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`.source[data-id="${CSS.escape(id)}"]`);
 }
 
+/** Quando sono state (ri)aperte le anteprime e quando e arrivato l'ultimo fotogramma di ogni camera. */
+let monitorSince = 0;
+const frameAt = new Map<string, number>();
+/** Secondi senza immagini dopo i quali una modalita si considera non funzionante. */
+const NO_FRAME_MS = 10000;
+
 function onPreview(id: string, jpeg: string) {
+  frameAt.set(id, Date.now());
   const url = `data:image/jpeg;base64,${jpeg}`;
   lastFrames.set(id, url);
   const row = rowOf(id);
@@ -319,7 +330,31 @@ async function pollMonitorStatus() {
       msg.textContent = t("Camera non disponibile: {0}", st.last_log ?? String(st.exited));
       row!.querySelector(".screen")!.classList.remove("live");
     }
+    if (!recording && st.exited == null) await checkNoFrames(st.source_id);
   }
+}
+
+/**
+ * Una camera aperta che non manda immagini in una modalita (succede quando il sistema
+ * la dichiara ma la camera non la regge): la modalita viene scartata e ricordata,
+ * e si passa alla successiva.
+ */
+async function checkNoFrames(id: string) {
+  const s = sources.find((x) => x.id === id);
+  const c = choices.get(id);
+  if (!s || s.kind !== "video" || !c?.on || !c.mode) return;
+  const since = monitorSince;
+  if (Date.now() - since < NO_FRAME_MS || (frameAt.get(id) ?? 0) > since) return;
+  const bad = modeKey(c.mode);
+  const next = sortedModes(usableModes(s)).find((m) => modeKey(m) !== bad);
+  if (!next) return;
+  savePref(id, { bad: [...(prefs[id]?.bad ?? []), bad] });
+  say(t("{0}: nessuna immagine in {1}, passo a {2}", s.name, modeLabel(c.mode), modeLabel(next)), true);
+  c.mode = next;
+  savePref(id, { mode: modeKey(next) });
+  await renderSources();
+  await refreshUsb();
+  scheduleMonitor();
 }
 
 async function openFocus(id: string) {
@@ -330,12 +365,14 @@ async function openFocus(id: string) {
   img.src = lastFrames.get(id) ?? "";
   $("focus").hidden = false;
   $("focus").classList.remove("actual");
+  monitorSince = Date.now();
   await invoke("set_focus", { sourceId: id }).catch((e) => say(String(e), true));
 }
 
 async function closeFocus() {
   focusId = null;
   $("focus").hidden = true;
+  monitorSince = Date.now();
   await invoke("set_focus", { sourceId: null }).catch(() => {});
 }
 

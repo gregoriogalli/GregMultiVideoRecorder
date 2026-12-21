@@ -22,6 +22,7 @@ const EN: Record<string, string> = {
   "Apri cartella": "Open folder",
   "Nessuna camera trovata.": "No camera found.",
   "Nessuna camera attiva.": "No active camera.",
+  "{0}: nessuna immagine in {1}, passo a {2}": "{0}: no image in {1}, switching to {2}",
   "Camere non attive": "Inactive cameras",
   "Nessun ingresso audio trovato.": "No audio input found.",
   "Modo video": "Video mode",
