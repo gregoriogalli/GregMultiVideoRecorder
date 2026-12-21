@@ -79,7 +79,35 @@ pub fn list_cameras() -> Result<Vec<Source>> {
             audio: None,
         });
     }
+    if cfg!(target_os = "macos") {
+        out.extend(unmatched_avfoundation(&listed, &out));
+    }
     Ok(out)
+}
+
+/// Camere che macOS vede ma GregCam no (il nome USB e diverso da quello di
+/// AVFoundation, o la camera non espone i controlli UVC): si registrano lo
+/// stesso, senza controlli ne posizione USB.
+fn unmatched_avfoundation(listed: &[ListedDevice], found: &[Source]) -> Vec<Source> {
+    listed
+        .iter()
+        .filter(|d| d.kind == SourceKind::Video)
+        .filter(|d| !found.iter().any(|s| s.input.device == format!("{}:none", d.index)))
+        .map(|d| {
+            let device = format!("{}:none", d.index);
+            Source {
+                id: format!("avf:{}", d.name),
+                kind: SourceKind::Video,
+                name: d.name.clone(),
+                vendor_id: None,
+                product_id: None,
+                usb: None,
+                modes: avfoundation_modes(&device, &[]).unwrap_or_default(),
+                input: InputSpec { format: "avfoundation".into(), device, device_number: 0 },
+                audio: None,
+            }
+        })
+        .collect()
 }
 
 /// Su Mac la camera si apre solo nelle modalita che AVFoundation espone, spesso
