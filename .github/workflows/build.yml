@@ -14,6 +14,13 @@ on:
 permissions:
   contents: write
 
+# Una compilazione alla volta su main: due compilazioni della stessa versione
+# caricavano file diversi nella stessa release, e l'aggiornamento su Mac falliva
+# con "signature verification failed" (archivio di una, firma dell'altra).
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-22.04
