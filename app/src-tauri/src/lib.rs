@@ -326,6 +326,9 @@ pub fn run() {
                         let _ = session::finalize(&folder, &recorded, rate, false);
                     }
                 }
+                // E un registratore: chiusa la finestra non resta nulla in esecuzione
+                // (su Mac altrimenti l'app restava nel Dock con le camere chiuse).
+                window.app_handle().exit(0);
             }
         })
         .run(tauri::generate_context!())

@@ -36,7 +36,7 @@ pub fn parse(text: &str) -> Vec<IoregDevice> {
             continue;
         }
         let Some(dev) = out.last_mut() else { continue };
-        let l = line.trim().trim_start_matches('|').trim();
+        let l = line.trim_start_matches(|c: char| c == '|' || c.is_whitespace()).trim();
         let Some((k, v)) = l.split_once(" = ") else { continue };
         let k = k.trim().trim_matches('"');
         let v = v.trim();
@@ -147,6 +147,86 @@ mod tests {
         assert_eq!(l2.port_path, "1.3");
         assert_eq!(l2.hub_depth(), 1);
         assert_eq!(l2.speed_mbps, Some(480));
+    }
+
+    /// Estratto vero di MacGreg (21/12/2026): le proprieta dei nodi con fratelli
+    /// iniziano con "| | |", da togliere tutto prima di leggerle.
+    const MACGREG: &str = r#"+-o Root  <class IORegistryEntry, id 0x100000100, retain 37>
+  | {
+  | }
+  +-o AppleT8122USBXHCI@02000000  <class AppleT8122USBXHCI, id 0x100000409, registered, matched, active, busy 0 (1890 ms), retain 635>
+  | | {
+  | |   "locationID" = 33554432
+  | | }
+  | +-o USB3.1 Hub@02200000  <class IOUSBHostDevice, id 0x10001b9d8, registered, matched, active, busy 0 (1615 ms), retain 35>
+  | | | {
+  | | |   "USB Product Name" = "USB3.1 Hub"
+  | | |   "idVendor" = 1507
+  | | |   "Device Speed" = 3
+  | | |   "idProduct" = 1574
+  | | |   "locationID" = 35651584
+  | | | }
+  | | +-o USB 10/100/1000 LAN@02230000  <class IOUSBHostDevice, id 0x10001ba04, registered, matched, active, busy 0 (257 ms), retain 160>
+  | | |   {
+  | | |     "USB Serial Number" = "DF13EC1AC314CF33"
+  | | |     "USB Product Name" = "USB 10_100_1000 LAN"
+  | | |     "idVendor" = 3034
+  | | |     "Device Speed" = 3
+  | | |     "idProduct" = 33107
+  | | |     "locationID" = 35848192
+  | | |   }
+  | | +-o 12MP U3 Camera@02210000  <class IOUSBHostDevice, id 0x10001ba24, registered, matched, active, busy 0 (249 ms), retain 357>
+  | | |   {
+  | | |     "idProduct" = 25975
+  | | |     "USB Product Name" = "12MP U3 Camera"
+  | | |     "locationID" = 35717120
+  | | |     "Device Speed" = 3
+  | | |     "idVendor" = 13028
+  | | |     "USB Serial Number" = "2601230002"
+  | | |   }
+  | | +-o Elgato Facecam@02240000  <class IOUSBHostDevice, id 0x10001ca75, registered, matched, active, busy 0 (723 ms), retain 34>
+  | |     {
+  | |       "idProduct" = 120
+  | |       "USB Product Name" = "Elgato Facecam"
+  | |       "locationID" = 35913728
+  | |       "Device Speed" = 3
+  | |       "idVendor" = 4057
+  | |       "USB Serial Number" = "FWB32013X5YQ"
+  | |     }
+  | +-o USB2.1 Hub@02100000  <class IOUSBHostDevice, id 0x10001b9ec, registered, matched, active, busy 0 (261 ms), retain 33>
+  |   | {
+  |   |   "idProduct" = 1552
+  |   |   "locationID" = 34603008
+  |   |   "USB Product Name" = "USB2.1 Hub"
+  |   |   "Device Speed" = 2
+  |   |   "idVendor" = 1507
+  |   | }
+  |   +-o Depstech webcam mic@02120000  <class IOUSBHostDevice, id 0x10001c940, registered, matched, active, busy 0 (85 ms), retain 31>
+  |       {
+  |         "idProduct" = 25446
+  |         "USB Product Name" = "Depstech webcam mic"
+  |         "locationID" = 34734080
+  |         "Device Speed" = 2
+  |         "idVendor" = 14853
+  |         "USB Serial Number" = "SN0001"
+  |       }
+  +-o AppleT8122USBXHCI@01000000  <class AppleT8122USBXHCI, id 0x10000040d, registered, matched, active, busy 0 (8715 ms), retain 379>
+  |   {
+  |     "locationID" = 16777216
+  |   }
+  +-o AppleT8122USBXHCI@00000000  <class AppleT8122USBXHCI, id 0x1000003b3, registered, matched, active, busy 0 (22 ms), retain 25>
+      {
+        "locationID" = 0
+      }"#;
+
+    #[test]
+    fn reads_macgreg_tree() {
+        let d = parse(MACGREG);
+        let cam = find_camera("usb:32e4:6577:2601230002", &d).unwrap();
+        let loc = location_of(cam, &d).unwrap();
+        assert_eq!((loc.bus.as_str(), loc.port_path.as_str(), loc.speed_mbps), ("02-ss", "2.1", Some(5000)));
+        let mic = d.iter().find(|x| x.name == "Depstech webcam mic").unwrap();
+        assert_eq!(location_of(mic, &d).unwrap().bus, "02-hs");
     }
 
     #[test]

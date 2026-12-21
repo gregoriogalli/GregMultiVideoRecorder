@@ -81,7 +81,7 @@ pub fn list_cameras() -> Result<Vec<Source>> {
         });
     }
     if cfg!(target_os = "macos") {
-        out.extend(unmatched_avfoundation(&listed, &out));
+        out.extend(unmatched_avfoundation(&listed, &out, &usb_tree));
     }
     Ok(out)
 }
@@ -89,26 +89,44 @@ pub fn list_cameras() -> Result<Vec<Source>> {
 /// Camere che macOS vede ma GregCam no (il nome USB e diverso da quello di
 /// AVFoundation, o la camera non espone i controlli UVC): si registrano lo
 /// stesso, senza controlli ne posizione USB.
-fn unmatched_avfoundation(listed: &[ListedDevice], found: &[Source]) -> Vec<Source> {
+fn unmatched_avfoundation(listed: &[ListedDevice], found: &[Source], usb_tree: &[ioreg::IoregDevice]) -> Vec<Source> {
     listed
         .iter()
         .filter(|d| d.kind == SourceKind::Video)
-        .filter(|d| !found.iter().any(|s| s.input.device == format!("{}:none", d.index)))
+        .filter(|d| !found.iter().any(|s| s.input.device == avf_video_device(d, listed)))
         .map(|d| {
-            let device = format!("{}:none", d.index);
+            let device = avf_video_device(d, listed);
             Source {
                 id: format!("avf:{}", d.name),
                 kind: SourceKind::Video,
                 name: d.name.clone(),
                 vendor_id: None,
                 product_id: None,
-                usb: None,
+                // Il nome USB puo essere piu lungo ("Depstech webcam mic" per "Depstech webcam").
+                usb: usb_tree
+                    .iter()
+                    .filter(|u| !u.controller && !u.name.is_empty())
+                    .find(|u| u.name == d.name || u.name.starts_with(&d.name))
+                    .and_then(|u| ioreg::location_of(u, usb_tree)),
                 modes: avfoundation_modes(&device, &[]).unwrap_or_default(),
                 input: InputSpec { format: "avfoundation".into(), device, device_number: 0 },
                 audio: None,
             }
         })
         .collect()
+}
+
+/// Un nome che compare una volta sola tra i dispositivi dello stesso tipo e senza ":".
+fn avf_unique(d: &ListedDevice, listed: &[ListedDevice]) -> bool {
+    !d.name.contains(':') && listed.iter().filter(|x| x.kind == d.kind && x.name == d.name).count() == 1
+}
+
+/// Camera di AVFoundation per FFmpeg: per nome quando e univoco, perche l'ordine
+/// dei dispositivi puo cambiare tra un processo e l'altro (su MacGreg la FaceTime
+/// e passata dall'indice 1 allo 0), altrimenti per indice.
+#[allow(dead_code)]
+fn avf_video_device(d: &ListedDevice, listed: &[ListedDevice]) -> String {
+    if avf_unique(d, listed) { format!("{}:none", d.name) } else { format!("{}:none", d.index) }
 }
 
 /// Su Mac la camera si apre solo nelle modalita che AVFoundation espone, spesso
@@ -153,8 +171,9 @@ pub fn list_audio() -> Result<Vec<Source>> {
         let usb_tree = mac_usb_tree();
         #[cfg(target_os = "windows")]
         let win_usb = winusb::usb_devices();
-        Ok(ffmpeg_listing(SourceKind::Audio)
-            .into_iter()
+        let listed = ffmpeg_listing(SourceKind::Audio);
+        Ok(listed
+            .iter()
             .map(|d| Source {
                 // Un microfono USB si riconosce dal nome del prodotto:
                 // "Microfono (Insta360 X4)" contiene "Insta360 X4".
@@ -177,7 +196,12 @@ pub fn list_audio() -> Result<Vec<Source>> {
                 product_id: None,
                 input: InputSpec {
                     format: format.into(),
-                    device: if format == "avfoundation" { format!(":{}", d.index) } else { d.alt_name.unwrap_or(d.name) },
+                    device: if format == "avfoundation" {
+                        // Per nome: l'ordine dei dispositivi di AVFoundation puo cambiare tra un avvio e l'altro.
+                        if avf_unique(d, &listed) { format!(":{}", d.name) } else { format!(":{}", d.index) }
+                    } else {
+                        d.alt_name.clone().unwrap_or(d.name.clone())
+                    },
                     device_number: 0,
                 },
                 modes: vec![],
@@ -226,7 +250,7 @@ fn video_input(
         // Stesso nome: si abbinano nell'ordine in cui compaiono.
         let same_before = all[..index].iter().filter(|c| c.name == cam.name).count();
         let d = listed.iter().filter(|d| d.name == cam.name).nth(same_before)?;
-        Some(InputSpec { format: "avfoundation".into(), device: format!("{}:none", d.index), device_number: 0 })
+        Some(InputSpec { format: "avfoundation".into(), device: avf_video_device(d, listed), device_number: 0 })
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {

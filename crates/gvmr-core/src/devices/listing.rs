@@ -131,8 +131,10 @@ dummy: Immediate exit requested"#;
 
 /// Modalita che AVFoundation accetta davvero per una camera, lette dall'errore
 /// che FFmpeg stampa quando gli si chiede una modalita impossibile:
-/// "  1920x1080@[15.000000 30.000000]fps". Restituisce (larghezza, altezza, fps massimi).
-/// Su Mac sono spesso meno di quelle dichiarate dalla camera via USB.
+/// "  1920x1080@[15.000000 30.000000]fps" (intervallo continuo) o
+/// "  1280x720@[60.000240 60.000240]fps" (frequenza fissa, una riga per frequenza).
+/// Restituisce (larghezza, altezza, fps) una volta per ogni frequenza massima distinta.
+/// Su Mac sono spesso diverse da quelle dichiarate dalla camera via USB.
 pub fn parse_avfoundation_modes(text: &str) -> Vec<(u32, u32, f32)> {
     let mut out: Vec<(u32, u32, f32)> = Vec::new();
     for line in text.lines() {
@@ -142,9 +144,9 @@ pub fn parse_avfoundation_modes(text: &str) -> Vec<(u32, u32, f32)> {
         let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) else { continue };
         let Some(range) = rest.split(']').next() else { continue };
         let Some(max) = range.split_whitespace().filter_map(|v| v.parse::<f32>().ok()).reduce(f32::max) else { continue };
-        match out.iter_mut().find(|m| m.0 == w && m.1 == h) {
-            Some(m) => m.2 = m.2.max(max),
-            None => out.push((w, h, max)),
+        // Lo stesso modo compare una volta per formato dei pixel: basta una.
+        if !out.iter().any(|m| m.0 == w && m.1 == h && (m.2 - max).abs() < 0.01) {
+            out.push((w, h, max));
         }
     }
     out
@@ -163,5 +165,13 @@ mod avf_mode_tests {
 [avfoundation @ 0x759b020000]   640x480@[15.000000 30.000000]fps
 [in#0 @ 0x759ac10000] Error opening input: Input/output error";
         assert_eq!(parse_avfoundation_modes(text), vec![(1920, 1080, 30.0), (1280, 720, 30.0), (640, 480, 30.0)]);
+        // 12MP U3 Camera su MacGreg: frequenze fisse, ripetute per due formati.
+        let fixed = "[avfoundation @ 0x77a4c20000]   1280x720@[120.000480 120.000480]fps
+[avfoundation @ 0x77a4c20000]   1280x720@[30.000030 30.000030]fps
+[avfoundation @ 0x77a4c20000]   1280x720@[120.000480 120.000480]fps
+[avfoundation @ 0x77a4c20000]   3840x2160@[30.000030 30.000030]fps";
+        let m = parse_avfoundation_modes(fixed);
+        assert_eq!(m.len(), 3);
+        assert_eq!((m[1].0, m[1].1, (m[1].2 * 100.0).round()), (1280, 720, 3000.0));
     }
 }
