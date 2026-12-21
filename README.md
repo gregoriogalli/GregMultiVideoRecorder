@@ -5,7 +5,7 @@ Registra da un unico computer **più webcam USB e più microfoni** in file separ
 ## Cosa fa
 
 - Elenca camere e ingressi audio, con i modi video di ogni camera (risoluzione, fotogrammi, formato) e propone il migliore in **MJPEG o H.264**, che occupano meno banda USB.
-- **Mappa USB** (Linux e Mac): raggruppa le sorgenti per controller e bus, stima la banda che ogni camera riserva alla risoluzione scelta e avvisa prima di registrare se un bus è saturo.
+- **Mappa USB**: raggruppa le sorgenti per controller e bus, stima la banda che ogni camera riserva alla risoluzione scelta e avvisa prima di registrare se un bus è saturo.
 - **Uno schermo per ogni camera** collegata e **un indicatore di livello per ogni microfono**, anche durante la registrazione. Clic su uno schermo per ingrandirlo a 1280 pixel e regolare fuoco ed esposizione.
 - Registra ogni sorgente in un file a parte: **copia diretta** dello stream della camera (nessuna ricodifica) oppure **encoder hardware** della scheda video (VideoToolbox, NVENC, Quick Sync, AMF, Media Foundation, VAAPI).
 - **Sincronia**: tutti i file prendono l'ora dallo stesso orologio di sistema. Alla fine il video diventa MOV con **timecode** e l'audio WAV Broadcast con `time_reference`: DaVinci Resolve e Premiere li allineano da soli ("sincronizza per timecode"). Un file `sessione.json` riporta l'ora di inizio e lo scostamento di ogni traccia.
@@ -62,7 +62,7 @@ Le build per i tre sistemi le fa GitHub Actions a ogni push (`.github/workflows/
 
 Prima versione (0.1.0). Il core e la riga di comando sono provati su Linux con sorgenti dimostrative; nessuna camera vera è ancora stata provata.
 
-Da fare: posizione USB su Windows (SetupAPI), allineamento al fotogramma per chi non usa il timecode, firma Windows con il certificato di GregCam, firma Apple.
+Da fare: allineamento al fotogramma per chi non usa il timecode, firma Windows con il certificato di GregCam, firma Apple.
 
 ## Installazione su Mac
 

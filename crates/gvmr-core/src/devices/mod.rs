@@ -2,6 +2,7 @@
 //! quelli dei profili di GregCam) e ingressi audio.
 
 pub mod ioreg;
+pub mod winusb;
 #[cfg(target_os = "linux")]
 mod linux;
 mod listing;
@@ -148,11 +149,22 @@ pub fn list_audio() -> Result<Vec<Source>> {
     #[cfg(not(target_os = "linux"))]
     {
         let format = if cfg!(target_os = "macos") { "avfoundation" } else { "dshow" };
+        #[cfg(not(target_os = "windows"))]
         let usb_tree = mac_usb_tree();
+        #[cfg(target_os = "windows")]
+        let win_usb = winusb::usb_devices();
         Ok(ffmpeg_listing(SourceKind::Audio)
             .into_iter()
             .map(|d| Source {
-                // Su Mac un microfono USB si riconosce dal nome del prodotto.
+                // Un microfono USB si riconosce dal nome del prodotto:
+                // "Microfono (Insta360 X4)" contiene "Insta360 X4".
+                #[cfg(target_os = "windows")]
+                usb: win_usb
+                    .iter()
+                    .filter(|u| u.name.len() >= 3)
+                    .find(|u| d.name.contains(&u.name))
+                    .and_then(|u| u.location.clone()),
+                #[cfg(not(target_os = "windows"))]
                 usb: usb_tree
                     .iter()
                     .filter(|u| !u.controller && !u.name.is_empty())
@@ -246,8 +258,11 @@ fn usb_location(camera_id: &str, mac_tree: &[ioreg::IoregDevice]) -> Option<crat
     {
         ioreg::find_camera(camera_id, mac_tree).and_then(|d| ioreg::location_of(d, mac_tree))
     }
-    // Da fare: Windows con SetupAPI (catena dei genitori fino al controller).
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        winusb::camera_location(camera_id)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         None
     }
