@@ -51,6 +51,9 @@ const offIds = new Set<string>(JSON.parse(localStorage.getItem("gvmr.off") || "[
 const saveOff = () => localStorage.setItem("gvmr.off", JSON.stringify([...offIds]));
 /** Impostazioni di ogni sorgente (modalita video, profilo GregCam), ricordate tra un uso e l'altro. */
 const prefs: Record<string, { mode?: string; profile?: string | null; bad?: string[] }> = JSON.parse(localStorage.getItem("gvmr.prefs") || "{}");
+// Le modalita scartate valgono solo per questa sessione: una camera che non parte in
+// nessuna modalita ha un altro problema, e non deve perdere le sue modalita per sempre.
+for (const p of Object.values(prefs)) delete p.bad;
 function savePref(id: string, p: { mode?: string; profile?: string | null; bad?: string[] }) {
   prefs[id] = { ...prefs[id], ...p };
   localStorage.setItem("gvmr.prefs", JSON.stringify(prefs));
