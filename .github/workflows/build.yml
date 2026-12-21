@@ -17,8 +17,28 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-22.04
+    outputs:
+      release: ${{ steps.release.outputs.release }}
     steps:
       - uses: actions/checkout@v4
+      # Come in GregCam: ogni push su main con una versione nuova (senza release
+      # con quel numero) pubblica da sola la release e l'aggiornamento automatico.
+      # "Run workflow" la ripubblica a mano.
+      - name: Serve una release?
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            R="${{ inputs.release }}"
+          elif [ "${{ github.event_name }}" = "push" ] && ! gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            R=true
+          else
+            R=false
+          fi
+          echo "Versione $VERSION, release: $R"
+          echo "release=$R" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p gvmr-core -p gvmr-cli
@@ -110,9 +130,9 @@ jobs:
         with:
           projectPath: app
           args: ${{ matrix.args }} ${{ steps.updkey.outputs.extra }}
-          # Solo da "Run workflow" con release attivo: installer e latest.json in una release.
+          # Solo per una versione nuova o da "Run workflow": installer e latest.json in una release.
           # Non e una pre-release, altrimenti l'aggiornamento automatico (releases/latest) non la vede.
-          tagName: ${{ (github.event_name == 'workflow_dispatch' && inputs.release) && 'v__VERSION__' || '' }}
+          tagName: ${{ needs.test.outputs.release == 'true' && 'v__VERSION__' || '' }}
           releaseName: GregMultiVideoRecorder v__VERSION__
           releaseBody: |
             Versione beta. Mac: al primo avvio bloccato premi "Fine" (non "Sposta nel Cestino"), poi Impostazioni di Sistema > Privacy e sicurezza > "Apri comunque" (istruzioni anche nel file LEGGIMI dentro il DMG), poi consenti l'accesso a camera e microfono. Windows: installer non ancora firmati, istruzioni nel file LEGGIMI-Windows.txt qui sotto (SmartScreen e Smart App Control).
@@ -136,12 +156,12 @@ jobs:
           hdiutil detach "$MNT"
           rm -f "$DMG"
           hdiutil convert /tmp/rw.dmg -format UDZO -o "$DMG"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.release }}" = "true" ]; then
+          if [ "${{ needs.test.outputs.release }}" = "true" ]; then
             VERSION=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
             gh release upload "v$VERSION" "$DMG" --clobber
           fi
       - name: Istruzioni Windows nella release
-        if: matrix.platform == 'windows-latest' && github.event_name == 'workflow_dispatch' && inputs.release
+        if: matrix.platform == 'windows-latest' && needs.test.outputs.release == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
