@@ -330,7 +330,7 @@ async function pollMonitorStatus() {
       msg.textContent = t("Camera non disponibile: {0}", st.last_log ?? String(st.exited));
       row!.querySelector(".screen")!.classList.remove("live");
     }
-    if (!recording && st.exited == null) await checkNoFrames(st.source_id);
+    if (!recording) await checkNoFrames(st.source_id, st.exited != null ? st.last_log : null);
   }
 }
 
@@ -339,12 +339,21 @@ async function pollMonitorStatus() {
  * la dichiara ma la camera non la regge): la modalita viene scartata e ricordata,
  * e si passa alla successiva.
  */
-async function checkNoFrames(id: string) {
+/** Cambi automatici di modalita per sorgente in questa sessione: oltre un limite il problema non e la modalita. */
+const autoSwitches = new Map<string, number>();
+
+async function checkNoFrames(id: string, exitLog: string | null) {
   const s = sources.find((x) => x.id === id);
   const c = choices.get(id);
   if (!s || s.kind !== "video" || !c?.on || !c.mode) return;
   const since = monitorSince;
-  if (Date.now() - since < NO_FRAME_MS || (frameAt.get(id) ?? 0) > since) return;
+  if ((frameAt.get(id) ?? 0) > since) return;
+  // Processo uscito senza un fotogramma: subito, a meno che la camera sia occupata da un'altra app.
+  const exited = exitLog != null;
+  if (exited && /busy|lock|occupat|denied|permission/i.test(exitLog)) return;
+  if (!exited && Date.now() - since < NO_FRAME_MS) return;
+  if ((autoSwitches.get(id) ?? 0) >= 3) return;
+  autoSwitches.set(id, (autoSwitches.get(id) ?? 0) + 1);
   const bad = modeKey(c.mode);
   const next = sortedModes(usableModes(s)).find((m) => modeKey(m) !== bad);
   if (!next) return;

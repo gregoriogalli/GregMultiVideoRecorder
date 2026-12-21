@@ -136,7 +136,9 @@ dummy: Immediate exit requested"#;
 /// Restituisce (larghezza, altezza, fps) una volta per ogni frequenza massima distinta.
 /// Su Mac sono spesso diverse da quelle dichiarate dalla camera via USB.
 pub fn parse_avfoundation_modes(text: &str) -> Vec<(u32, u32, f32)> {
-    let mut out: Vec<(u32, u32, f32)> = Vec::new();
+    // Righe in blocchi, un blocco per formato di AVFoundation: dentro un blocco le
+    // frequenze scendono, quindi una frequenza che sale (o un'altra misura) apre un blocco nuovo.
+    let mut blocks: Vec<(u32, u32, Vec<f32>)> = Vec::new();
     for line in text.lines() {
         let l = strip_prefix(line);
         let Some((size, rest)) = l.split_once("@[") else { continue };
@@ -144,9 +146,23 @@ pub fn parse_avfoundation_modes(text: &str) -> Vec<(u32, u32, f32)> {
         let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) else { continue };
         let Some(range) = rest.split(']').next() else { continue };
         let Some(max) = range.split_whitespace().filter_map(|v| v.parse::<f32>().ok()).reduce(f32::max) else { continue };
-        // Lo stesso modo compare una volta per formato dei pixel: basta una.
-        if !out.iter().any(|m| m.0 == w && m.1 == h && (m.2 - max).abs() < 0.01) {
-            out.push((w, h, max));
+        match blocks.last_mut() {
+            Some(b) if b.0 == w && b.1 == h && b.2.last().is_some_and(|&p| max < p - 0.01) => b.2.push(max),
+            _ => blocks.push((w, h, vec![max])),
+        }
+    }
+    // FFmpeg (7.1, configure_video_device) usa l'ULTIMO formato con quella misura: una
+    // frequenza che esiste solo in un formato precedente fa fallire l'apertura.
+    // Si offrono quindi solo le frequenze dell'ultimo blocco di ogni misura.
+    let mut out: Vec<(u32, u32, f32)> = Vec::new();
+    for (i, (w, h, rates)) in blocks.iter().enumerate() {
+        if blocks[i + 1..].iter().any(|b| b.0 == *w && b.1 == *h) {
+            continue;
+        }
+        for &r in rates {
+            if !out.iter().any(|m| m.0 == *w && m.1 == *h && (m.2 - r).abs() < 0.01) {
+                out.push((*w, *h, r));
+            }
         }
     }
     out
@@ -171,7 +187,17 @@ mod avf_mode_tests {
 [avfoundation @ 0x77a4c20000]   1280x720@[120.000480 120.000480]fps
 [avfoundation @ 0x77a4c20000]   3840x2160@[30.000030 30.000030]fps";
         let m = parse_avfoundation_modes(fixed);
-        assert_eq!(m.len(), 3);
-        assert_eq!((m[1].0, m[1].1, (m[1].2 * 100.0).round()), (1280, 720, 3000.0));
+        assert_eq!(m.len(), 2);
+        // Il secondo blocco di 1280x720 (solo 120) e l'ultimo: FFmpeg usera quello.
+        assert_eq!(m[0], (1280, 720, 120.00048));
+        // 3264x2448 su MacGreg: il 30 c'e solo nel primo formato, quindi non si offre.
+        let big = "  3264x2448@[30.000030 30.000030]fps
+  3264x2448@[25.000000 25.000000]fps
+  3264x2448@[20.000000 20.000000]fps
+  3264x2448@[15.000015 15.000015]fps
+  3264x2448@[20.000000 20.000000]fps
+  3264x2448@[15.000015 15.000015]fps";
+        let rates: Vec<u32> = parse_avfoundation_modes(big).iter().map(|m| m.2.round() as u32).collect();
+        assert_eq!(rates, vec![20, 15]);
     }
 }

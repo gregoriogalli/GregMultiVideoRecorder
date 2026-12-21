@@ -237,9 +237,40 @@ impl Drop for Recorder {
     }
 }
 
+/// La riga del log di FFmpeg che spiega meglio un errore: la prima che dice
+/// cosa non va (modalita non supportata, dispositivo occupato...), altrimenti l'ultima.
 fn last_line(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
-    text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string())
+    explain(&text)
+}
+
+fn explain(text: &str) -> Option<String> {
+    let clean = |l: &str| {
+        let l = l.trim();
+        // Toglie il prefisso "[avfoundation @ 0x...]".
+        match (l.starts_with('['), l.find(']')) {
+            (true, Some(i)) => l[i + 1..].trim().to_string(),
+            _ => l.to_string(),
+        }
+    };
+    const TELLING: &[&str] = &["not supported", "Could not", "failed", "busy", "denied", "No such", "Cannot", "Invalid"];
+    text.lines()
+        .find(|l| TELLING.iter().any(|k| l.contains(k)) && !l.contains("Selected pixel format"))
+        .or_else(|| text.lines().rev().find(|l| !l.trim().is_empty()))
+        .map(clean)
+}
+
+#[cfg(test)]
+mod explain_tests {
+    #[test]
+    fn picks_the_telling_line() {
+        let log = "[avfoundation @ 0x1] Selected pixel format (yuv420p) is not supported by the input device.
+[avfoundation @ 0x1] Selected framerate (60.000000) is not supported by the device.
+[in#0 @ 0x2] Error opening input: Input/output error
+Error opening input files: Input/output error";
+        assert_eq!(super::explain(log).unwrap(), "Selected framerate (60.000000) is not supported by the device.");
+        assert_eq!(super::explain("a\nError opening input files: X\n").unwrap(), "Error opening input files: X");
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
