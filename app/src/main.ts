@@ -46,6 +46,9 @@ let sources: Source[] = [];
 /** Scelte per sorgente: selezionata, modo, profilo GregCam. */
 const choices = new Map<string, { on: boolean; mode: VideoMode | null; profile: string | null }>();
 let recording = false;
+/** Sorgenti spente dall'utente (camere virtuali, telefono...): restano spente ai riavvii. */
+const offIds = new Set<string>(JSON.parse(localStorage.getItem("gvmr.off") || "[]"));
+const saveOff = () => localStorage.setItem("gvmr.off", JSON.stringify([...offIds]));
 let recStart = 0;
 let recTimer: number | undefined;
 let lastFolder = "";
@@ -80,14 +83,20 @@ function sortedModes(modes: VideoMode[]): VideoMode[] {
 async function renderSources() {
   const vlist = $("video-list");
   const alist = $("audio-list");
+  const offList = $("video-off-list");
   vlist.replaceChildren();
   alist.replaceChildren();
+  offList.replaceChildren();
   for (const s of sources) {
     if (!choices.has(s.id)) {
       const mode = s.kind === "video" ? await invoke<VideoMode | null>("suggested_mode", { sourceId: s.id, minFps: 24 }) : null;
-      choices.set(s.id, { on: true, mode: mode ?? sortedModes(s.modes)[0] ?? null, profile: null });
+      choices.set(s.id, { on: !offIds.has(s.id), mode: mode ?? sortedModes(s.modes)[0] ?? null, profile: null });
     }
     const c = choices.get(s.id)!;
+    if (s.kind === "video" && !c.on) {
+      offList.append(inactiveRow(s, c));
+      continue;
+    }
     const row = document.createElement("div");
     row.className = s.kind === "video" ? "source tile" : "source";
     row.dataset.id = s.id;
@@ -110,10 +119,7 @@ async function renderSources() {
     box.type = "checkbox";
     box.checked = c.on;
     box.disabled = recording;
-    box.addEventListener("change", () => {
-      c.on = box.checked;
-      refreshUsb();
-    });
+    box.addEventListener("change", () => setOn(s, c, box.checked));
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = s.name;
@@ -161,8 +167,63 @@ async function renderSources() {
       alist.append(row);
     }
   }
-  if (!vlist.children.length) vlist.innerHTML = `<p class="hint">${t("Nessuna camera trovata.")}</p>`;
+  $("video-off").hidden = !offList.children.length;
+  if (!vlist.children.length)
+    vlist.innerHTML = `<p class="hint">${t(offList.children.length ? "Nessuna camera attiva." : "Nessuna camera trovata.")}</p>`;
   if (!alist.children.length) alist.innerHTML = `<p class="hint">${t("Nessun ingresso audio trovato.")}</p>`;
+}
+
+/** Accende o spegne una sorgente: una camera spenta perde lo schermo e si chiude. */
+async function setOn(s: Source, c: { on: boolean }, on: boolean) {
+  c.on = on;
+  if (on) offIds.delete(s.id);
+  else offIds.add(s.id);
+  saveOff();
+  if (s.kind === "video") {
+    if (!on && focusId === s.id) await closeFocus();
+    await renderSources();
+    scheduleMonitor();
+  }
+  await refreshUsb();
+}
+
+/** Riga compatta di una camera non attiva, nell'elenco sotto gli schermi. */
+function inactiveRow(s: Source, c: { on: boolean }): HTMLElement {
+  const row = document.createElement("label");
+  row.className = "source off";
+  row.dataset.id = s.id;
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = false;
+  box.disabled = recording;
+  box.addEventListener("change", () => setOn(s, c, box.checked));
+  const name = document.createElement("span");
+  name.className = "name";
+  name.textContent = s.name;
+  row.append(box, name);
+  return row;
+}
+
+let listing = false;
+
+/** Camere e microfoni collegati o staccati ad app aperta: ricontrolla ogni pochi secondi. */
+async function watchDevices() {
+  if (recording || listing || document.hidden) return;
+  listing = true;
+  try {
+    const now = await invoke<Source[]>("list_sources");
+    const key = (l: Source[]) => l.map((s) => s.id).sort().join("\n");
+    if (!recording && key(now) !== key(sources)) {
+      sources = now;
+      await renderSources();
+      await refreshUsb();
+      scheduleMonitor();
+    }
+  } catch {
+    // Riprova al giro dopo.
+  } finally {
+    listing = false;
+  }
 }
 
 async function loadSources() {
@@ -185,7 +246,7 @@ let focusId: string | null = null;
 
 /** Tutte le camere e i microfoni collegati, anche quelli non selezionati per registrare. */
 function monitorChoices(): Choice[] {
-  return sources.map((s) => {
+  return sources.filter((s) => s.kind === "audio" || choices.get(s.id)?.on).map((s) => {
     const c = choices.get(s.id);
     return { source_id: s.id, mode: c?.mode ?? null, gregcam_profile: null };
   });
@@ -536,6 +597,7 @@ async function init() {
     .then((v) => ($("ffmpeg-info").textContent = v))
     .catch((e) => ($("ffmpeg-info").textContent = tError(String(e))));
   await loadSources();
+  window.setInterval(watchDevices, 4000);
   loadEncoders();
 }
 

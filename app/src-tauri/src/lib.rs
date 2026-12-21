@@ -239,12 +239,12 @@ async fn start_recording(
     let r = Recorder::start(&plan, Some(sink(&app)), focus.as_deref()).map_err(err)?;
     let folder = r.folder.display().to_string();
     *state.recorder.lock().unwrap() = Some(r);
-    // Le sorgenti che non registrano restano in anteprima.
+    // I microfoni che non registrano restano sull'indicatore; le camere non attive restano chiuse.
     let others: Vec<Choice> = {
         let sources = state.sources.lock().unwrap();
         sources
             .iter()
-            .filter(|s| !choices.iter().any(|c| c.source_id == s.id))
+            .filter(|s| s.kind == gvmr_core::SourceKind::Audio && !choices.iter().any(|c| c.source_id == s.id))
             .map(|s| Choice { source_id: s.id.clone(), mode: None, gregcam_profile: None })
             .collect()
     };

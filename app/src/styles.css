@@ -130,3 +130,9 @@ nav button { padding: 8px 7px; }
 .focus-view img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .focus.actual .focus-view { overflow: auto; display: block; }
 .focus.actual .focus-view img { max-width: none; max-height: none; }
+
+/* Camere spente: niente schermo, solo un elenco compatto da cui riattivarle. */
+#video-off { margin-top: 14px; }
+#video-off h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #6b7280); margin: 0 0 6px; }
+#video-off-list { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.source.off { display: inline-flex; align-items: center; gap: 6px; border-top: none; padding: 2px 0; cursor: pointer; color: var(--muted, #6b7280); }

@@ -21,6 +21,8 @@ const EN: Record<string, string> = {
   "■ Ferma": "■ Stop",
   "Apri cartella": "Open folder",
   "Nessuna camera trovata.": "No camera found.",
+  "Nessuna camera attiva.": "No active camera.",
+  "Camere non attive": "Inactive cameras",
   "Nessun ingresso audio trovato.": "No audio input found.",
   "Modo video": "Video mode",
   "Profilo GregCam": "GregCam profile",
