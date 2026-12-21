@@ -215,6 +215,38 @@ pub fn list_audio() -> Result<Vec<Source>> {
     }
 }
 
+/// Indice AVFoundation da usare adesso per una sorgente aperta per indice.
+/// L'ordine dei dispositivi cambia tra un processo FFmpeg e l'altro: un indice
+/// letto all'avvio puo indicare un'altra camera quando la si riapre (per esempio
+/// ingrandendo l'anteprima). Restituisce il dispositivo per `-i` aggiornato.
+pub fn current_avf_device(source: &Source) -> Option<String> {
+    if source.input.format != "avfoundation" || !by_index(&source.input.device) {
+        return None;
+    }
+    let listed = ffmpeg_listing(source.kind);
+    refresh_avf_index(&source.input.device, &source.name, &listed)
+}
+
+fn by_index(device: &str) -> bool {
+    let i = device.strip_suffix(":none").or_else(|| device.strip_prefix(':')).unwrap_or("");
+    !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn refresh_avf_index(device: &str, name: &str, listed: &[ListedDevice]) -> Option<String> {
+    let (video, idx) = match device.split_once(':') {
+        Some((i, "none")) => (true, i),
+        Some(("", i)) => (false, i),
+        _ => return None,
+    };
+    idx.parse::<u32>().ok()?;
+    let mut same = listed.iter().filter(|d| d.name == name);
+    let d = same.next()?;
+    if same.next().is_some() {
+        return None;
+    }
+    Some(if video { format!("{}:none", d.index) } else { format!(":{}", d.index) })
+}
+
 /// Dispositivi come li vede FFmpeg (serve su Windows e Mac per i nomi giusti).
 fn ffmpeg_listing(kind: SourceKind) -> Vec<ListedDevice> {
     let text = if cfg!(target_os = "windows") {
@@ -293,5 +325,23 @@ fn usb_location(camera_id: &str, mac_tree: &[ioreg::IoregDevice]) -> Option<crat
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         None
+    }
+}
+
+#[cfg(test)]
+mod avf_tests {
+    use super::*;
+
+    fn dev(name: &str, index: u32) -> ListedDevice {
+        ListedDevice { kind: SourceKind::Video, name: name.into(), alt_name: None, index }
+    }
+
+    #[test]
+    fn index_follows_the_name() {
+        let now = [dev("Depstech webcam", 0), dev("12MP U3 Camera", 1), dev("FaceTime", 2)];
+        assert_eq!(refresh_avf_index("0:none", "12MP U3 Camera", &now).as_deref(), Some("1:none"));
+        assert_eq!(refresh_avf_index(":3", "12MP U3 Camera", &now).as_deref(), Some(":1"));
+        assert_eq!(refresh_avf_index("Depstech webcam:none", "Depstech webcam", &now), None);
+        assert_eq!(refresh_avf_index("0:none", "Assente", &now), None);
     }
 }

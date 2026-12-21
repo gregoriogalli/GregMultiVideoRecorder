@@ -31,6 +31,12 @@ fn spawn_track(
     sink: Option<&Sink>,
     preview: Preview,
 ) -> Result<Running> {
+    let fresh = crate::devices::current_avf_device(&track.source).map(|device| {
+        let mut t = track.clone();
+        t.source.input.device = device;
+        t
+    });
+    let track = fresh.as_ref().unwrap_or(track);
     let args = ffmpeg_args(track, out, sample_rate, sink.map(|_| preview));
     let mut cmd = ffmpeg::command()?;
     cmd.args(&args)
