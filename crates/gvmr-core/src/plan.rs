@@ -210,7 +210,9 @@ pub fn ffmpeg_args(track: &Track, out: Option<&Path>, sample_rate: u32, monitor:
                 a.push(out.display().to_string());
             }
             if monitor.is_some() {
-                a.extend(s(&["-map", "0:a:0", "-ac", "1", "-ar"]));
+                // Tempi riscritti dal conteggio dei campioni: l'indicatore non ne ha bisogno e
+                // con l'ora di sistema il muxer riempirebbe il log di avvisi a ogni pacchetto.
+                a.extend(s(&["-map", "0:a:0", "-af", "asetpts=N/SR/TB", "-ac", "1", "-ar"]));
                 a.push(METER_RATE.to_string());
                 a.extend(s(&["-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]));
             }
@@ -303,7 +305,7 @@ mod tests {
         assert!(both.find("o.mkv").unwrap() < both.find("pipe:1").unwrap());
         let mic = track("alsa", "plughw:CARD=Yeti,DEV=0", SourceKind::Audio, None, VideoCodec::Copy);
         let m = ffmpeg_args(&mic, None, 48000, Some(Preview::SMALL)).join(" ");
-        assert!(m.ends_with("-map 0:a:0 -ac 1 -ar 16000 -c:a pcm_s16le -f s16le pipe:1"));
+        assert!(m.ends_with("-map 0:a:0 -af asetpts=N/SR/TB -ac 1 -ar 16000 -c:a pcm_s16le -f s16le pipe:1"));
     }
 
     #[test]

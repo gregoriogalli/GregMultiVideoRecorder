@@ -117,8 +117,12 @@ fn unmatched_avfoundation(listed: &[ListedDevice], found: &[Source], usb_tree: &
 }
 
 /// Un nome che compare una volta sola tra i dispositivi dello stesso tipo e senza ":".
+/// FFmpeg legge come indice un nome che inizia con una cifra ("12MP U3 Camera" -> 12)
+/// e confronta solo l'inizio del nome: in quei casi si usa l'indice.
 fn avf_unique(d: &ListedDevice, listed: &[ListedDevice]) -> bool {
-    !d.name.contains(':') && listed.iter().filter(|x| x.kind == d.kind && x.name == d.name).count() == 1
+    !d.name.contains(':')
+        && !d.name.starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '+' || c.is_whitespace())
+        && listed.iter().filter(|x| x.kind == d.kind && x.name.starts_with(&d.name)).count() == 1
 }
 
 /// Camera di AVFoundation per FFmpeg: per nome quando e univoco, perche l'ordine

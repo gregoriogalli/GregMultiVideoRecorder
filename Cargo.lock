@@ -1393,7 +1393,7 @@ dependencies = [
 
 [[package]]
 name = "gvmr-app"
-version = "0.2.5"
+version = "0.2.7"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1412,7 +1412,7 @@ dependencies = [
 
 [[package]]
 name = "gvmr-cli"
-version = "0.2.5"
+version = "0.2.7"
 dependencies = [
  "chrono",
  "gvmr-core",
@@ -1421,7 +1421,7 @@ dependencies = [
 
 [[package]]
 name = "gvmr-core"
-version = "0.2.5"
+version = "0.2.7"
 dependencies = [
  "chrono",
  "gregcam-core",
