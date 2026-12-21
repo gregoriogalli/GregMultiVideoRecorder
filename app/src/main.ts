@@ -49,6 +49,12 @@ let recording = false;
 /** Sorgenti spente dall'utente (camere virtuali, telefono...): restano spente ai riavvii. */
 const offIds = new Set<string>(JSON.parse(localStorage.getItem("gvmr.off") || "[]"));
 const saveOff = () => localStorage.setItem("gvmr.off", JSON.stringify([...offIds]));
+/** Impostazioni di ogni sorgente (modalita video, profilo GregCam), ricordate tra un uso e l'altro. */
+const prefs: Record<string, { mode?: string; profile?: string | null }> = JSON.parse(localStorage.getItem("gvmr.prefs") || "{}");
+function savePref(id: string, p: { mode?: string; profile?: string | null }) {
+  prefs[id] = { ...prefs[id], ...p };
+  localStorage.setItem("gvmr.prefs", JSON.stringify(prefs));
+}
 let recStart = 0;
 let recTimer: number | undefined;
 let lastFolder = "";
@@ -90,7 +96,12 @@ async function renderSources() {
   for (const s of sources) {
     if (!choices.has(s.id)) {
       const mode = s.kind === "video" ? await invoke<VideoMode | null>("suggested_mode", { sourceId: s.id, minFps: 24 }) : null;
-      choices.set(s.id, { on: !offIds.has(s.id), mode: mode ?? sortedModes(s.modes)[0] ?? null, profile: null });
+      const saved = s.modes.find((m) => modeKey(m) === prefs[s.id]?.mode);
+      choices.set(s.id, {
+        on: !offIds.has(s.id),
+        mode: saved ?? mode ?? sortedModes(s.modes)[0] ?? null,
+        profile: prefs[s.id]?.profile ?? null,
+      });
     }
     const c = choices.get(s.id)!;
     if (s.kind === "video" && !c.on) {
@@ -143,18 +154,23 @@ async function renderSources() {
       modeSel.disabled = recording;
       modeSel.addEventListener("change", () => {
         c.mode = s.modes.find((m) => modeKey(m) === modeSel.value) ?? null;
+        savePref(s.id, { mode: modeSel.value });
         refreshUsb();
         scheduleMonitor();
       });
       opts.append(modeSel);
-      const profiles = await invoke<string[]>("gregcam_profiles", { cameraId: s.id }).catch(() => []);
+      const profiles = await invoke<string[]>("gregcam_profiles", { cameraId: s.id }).catch((): string[] => []);
+      if (c.profile && !profiles.includes(c.profile)) c.profile = null;
       if (profiles.length) {
         const pSel = document.createElement("select");
         pSel.setAttribute("aria-label", t("Profilo GregCam"));
         pSel.add(new Option(t("Nessun profilo GregCam"), ""));
         for (const p of profiles) pSel.add(new Option(t("Profilo GregCam: {0}", p), p, false, p === c.profile));
         pSel.disabled = recording;
-        pSel.addEventListener("change", () => (c.profile = pSel.value || null));
+        pSel.addEventListener("change", () => {
+          c.profile = pSel.value || null;
+          savePref(s.id, { profile: c.profile });
+        });
         opts.append(pSel);
       }
       row.append(opts);
