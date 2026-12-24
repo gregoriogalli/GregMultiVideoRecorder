@@ -59,7 +59,8 @@ fn tracks_for(state: &AppState, choices: &[Choice], codec: &VideoCodec) -> Vec<T
     choices
         .iter()
         .filter_map(|c| {
-            let source = sources.iter().find(|s| s.id == c.source_id)?.clone();
+            let mut source = sources.iter().find(|s| s.id == c.source_id)?.clone();
+            source.nickname = c.nickname.clone();
             Some(Track {
                 source,
                 mode: c.mode.clone(),
@@ -146,6 +147,9 @@ struct Choice {
     mode: Option<VideoMode>,
     #[serde(default)]
     gregcam_profile: Option<String>,
+    /// Nome dato dall'utente alla camera: finisce nei nomi dei file.
+    #[serde(default)]
+    nickname: Option<String>,
 }
 
 #[tauri::command]
@@ -245,7 +249,7 @@ async fn start_recording(
         sources
             .iter()
             .filter(|s| s.kind == gvmr_core::SourceKind::Audio && !choices.iter().any(|c| c.source_id == s.id))
-            .map(|s| Choice { source_id: s.id.clone(), mode: None, gregcam_profile: None })
+            .map(|s| Choice { source_id: s.id.clone(), mode: None, gregcam_profile: None, nickname: None })
             .collect()
     };
     if !others.is_empty() {

@@ -18,7 +18,8 @@ pub struct InputSpec {
     pub format: String,
     /// Percorso o nome del dispositivo come lo vuole FFmpeg.
     pub device: String,
-    /// Solo dshow: indice tra dispositivi con lo stesso nome (`-video_device_number`).
+    /// Indice tra dispositivi con lo stesso nome: per dshow diventa `-video_device_number`,
+    /// per avfoundation serve a ritrovare l'indice giusto quando si riapre.
     #[serde(default)]
     pub device_number: u32,
 }
@@ -37,6 +38,17 @@ pub struct UsbLocation {
 }
 
 impl UsbLocation {
+    /// Porta fisica, uguale anche dopo un riavvio. Su Linux il numero del bus ("usb1")
+    /// puo cambiare: al suo posto si usano il controller e la corsia USB 2 o USB 3.
+    pub fn stable_position(&self) -> String {
+        if self.bus.starts_with("usb") {
+            let lane = if self.speed_mbps.unwrap_or(480) >= 5000 { "ss" } else { "hs" };
+            format!("{}-{lane}/{}", self.controller, self.port_path)
+        } else {
+            format!("{}/{}", self.bus, self.port_path)
+        }
+    }
+
     /// Numero di hub attraversati.
     pub fn hub_depth(&self) -> usize {
         self.port_path.matches('.').count()
@@ -66,4 +78,21 @@ pub struct Source {
     /// Solo audio: formato predefinito, se noto.
     #[serde(default)]
     pub audio: Option<AudioFormat>,
+    /// Chiave con cui l'interfaccia ricorda nickname e impostazioni. Di solito e
+    /// l'id; per camere gemelle (stesso modello e stesso seriale) e `position_key`.
+    #[serde(default)]
+    pub key: String,
+    /// Modello e porta USB: distingue due camere gemelle finche restano sulle loro porte.
+    #[serde(default)]
+    pub position_key: Option<String>,
+    /// Nome dato dall'utente. `name` resta quello del sistema, che serve ad aprire la camera.
+    #[serde(default)]
+    pub nickname: Option<String>,
+}
+
+impl Source {
+    /// Nome da mostrare e da usare nei file: il nickname se c'e, altrimenti quello del sistema.
+    pub fn label(&self) -> &str {
+        self.nickname.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&self.name)
+    }
 }

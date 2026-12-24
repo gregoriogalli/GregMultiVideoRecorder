@@ -92,6 +92,7 @@ nav button { padding: 8px 7px; }
 .source .meta { grid-column: 2; color: var(--muted); font-size: 12.5px; }
 .source .opts { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; }
 .source .opts select { flex: 1; min-width: 140px; }
+.source .opts select.fps { flex: 0 1 auto; min-width: 84px; }
 .bus { margin-bottom: 10px; }
 .bus .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 4px 0; }
 .bus .bar span { display: block; height: 100%; background: var(--accent); }
@@ -136,3 +137,10 @@ nav button { padding: 8px 7px; }
 #video-off h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #6b7280); margin: 0 0 6px; }
 #video-off-list { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .source.off { display: inline-flex; align-items: center; gap: 6px; border-top: none; padding: 2px 0; cursor: pointer; color: var(--muted, #6b7280); }
+
+/* Nickname delle camere */
+.source .name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.source .name .device { font-weight: 400; font-size: 12.5px; color: var(--muted); }
+.nick-edit { border: none; background: none; padding: 0 4px; color: var(--muted); line-height: 1; }
+.nick-edit:hover:not(:disabled) { color: var(--accent); }
+.nick-input { flex: 1; min-width: 0; width: 100%; padding: 2px 6px; }
