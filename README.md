@@ -7,6 +7,7 @@ Registra da un unico computer **più webcam USB e più microfoni** in file separ
 - Elenca camere e ingressi audio, con i modi video di ogni camera (risoluzione, fotogrammi, formato) e propone il migliore in **MJPEG o H.264**, che occupano meno banda USB.
 - **Mappa USB**: raggruppa le sorgenti per controller e bus, stima la banda che ogni camera riserva alla risoluzione scelta e avvisa prima di registrare se un bus è saturo.
 - **Uno schermo per ogni camera** collegata e **un indicatore di livello per ogni microfono**, anche durante la registrazione. Clic su uno schermo per ingrandirlo a 1280 pixel e regolare fuoco ed esposizione.
+- **Nickname per ogni camera** (matita accanto al nome): distingue due camere uguali, compare in tutta l'app e diventa il nome del file registrato. Due camere con lo stesso modello e lo stesso seriale si riconoscono dalla porta USB: vanno lasciate sulle loro porte.
 - Registra ogni sorgente in un file a parte: **copia diretta** dello stream della camera (nessuna ricodifica) oppure **encoder hardware** della scheda video (VideoToolbox, NVENC, Quick Sync, AMF, Media Foundation, VAAPI).
 - **Sincronia**: tutti i file prendono l'ora dallo stesso orologio di sistema. Alla fine il video diventa MOV con **timecode** e l'audio WAV Broadcast con `time_reference`: DaVinci Resolve e Premiere li allineano da soli ("sincronizza per timecode"). Un file `sessione.json` riporta l'ora di inizio e lo scostamento di ogni traccia.
 - L'audio di ogni microfono USB viene riallineato all'orologio del computer, così non deriva nelle registrazioni lunghe.

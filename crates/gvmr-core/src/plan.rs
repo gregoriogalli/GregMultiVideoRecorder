@@ -52,7 +52,7 @@ pub fn file_stem(index: usize, name: &str) -> String {
 
 pub fn raw_path(folder: &Path, index: usize, track: &Track) -> PathBuf {
     let ext = if track.source.kind == SourceKind::Video { "mkv" } else { "mka" };
-    folder.join(format!("{}.{ext}", file_stem(index, &track.source.name)))
+    folder.join(format!("{}.{ext}", file_stem(index, track.source.label())))
 }
 
 fn s(v: &[&str]) -> Vec<String> {
@@ -238,6 +238,9 @@ mod tests {
                 usb: None,
                 modes: vec![],
                 audio: None,
+                key: String::new(),
+                position_key: None,
+                nickname: None,
             },
             mode,
             codec,
@@ -311,5 +314,10 @@ mod tests {
     #[test]
     fn stems() {
         assert_eq!(file_stem(0, "Microfono (Yeti)"), "01 Microfono _Yeti_");
+        let mut t = track("v4l2", "/dev/video0", SourceKind::Video, None, VideoCodec::Copy);
+        t.source.nickname = Some("Frontale / alta".into());
+        assert_eq!(raw_path(Path::new("s"), 1, &t), Path::new("s").join("02 Frontale _ alta.mkv"));
+        t.source.nickname = Some("  ".into());
+        assert_eq!(raw_path(Path::new("s"), 1, &t), Path::new("s").join("02 Elgato Facecam.mkv"));
     }
 }

@@ -91,7 +91,8 @@ pub fn location_of(dev: &IoregDevice, all: &[IoregDevice]) -> Option<UsbLocation
 }
 
 /// Trova la camera di GregCam ("usb:vid:pid:seriale" o "usb:vid:pid:locXXXXXXXX").
-pub fn find_camera<'a>(camera_id: &str, all: &'a [IoregDevice]) -> Option<&'a IoregDevice> {
+/// `nth`: quale prendere quando piu camere hanno lo stesso modello e lo stesso seriale.
+pub fn find_camera<'a>(camera_id: &str, nth: usize, all: &'a [IoregDevice]) -> Option<&'a IoregDevice> {
     let mut parts = camera_id.strip_prefix("usb:")?.splitn(3, ':');
     let vid = u16::from_str_radix(parts.next()?, 16).ok()?;
     let pid = u16::from_str_radix(parts.next()?, 16).ok()?;
@@ -102,7 +103,7 @@ pub fn find_camera<'a>(camera_id: &str, all: &'a [IoregDevice]) -> Option<&'a Io
             return Some(d);
         }
     }
-    all.iter().filter(same).find(|d| d.serial.as_deref() == Some(tail)).or_else(|| all.iter().find(same))
+    all.iter().filter(same).filter(|d| d.serial.as_deref() == Some(tail)).nth(nth).or_else(|| all.iter().find(same))
 }
 
 #[cfg(test)]
@@ -222,7 +223,7 @@ mod tests {
     #[test]
     fn reads_macgreg_tree() {
         let d = parse(MACGREG);
-        let cam = find_camera("usb:32e4:6577:2601230002", &d).unwrap();
+        let cam = find_camera("usb:32e4:6577:2601230002", 0, &d).unwrap();
         let loc = location_of(cam, &d).unwrap();
         assert_eq!((loc.bus.as_str(), loc.port_path.as_str(), loc.speed_mbps), ("02-ss", "2.1", Some(5000)));
         let mic = d.iter().find(|x| x.name == "Depstech webcam mic").unwrap();
@@ -232,7 +233,7 @@ mod tests {
     #[test]
     fn finds_camera_by_gregcam_id() {
         let d = parse(SAMPLE);
-        assert_eq!(find_camera("usb:0c45:1234:SN0001", &d).unwrap().name, "12MP USB3 Camera");
-        assert_eq!(find_camera("usb:0fd9:0078:loc02130000", &d).unwrap().name, "Elgato Facecam");
+        assert_eq!(find_camera("usb:0c45:1234:SN0001", 0, &d).unwrap().name, "12MP USB3 Camera");
+        assert_eq!(find_camera("usb:0fd9:0078:loc02130000", 0, &d).unwrap().name, "Elgato Facecam");
     }
 }

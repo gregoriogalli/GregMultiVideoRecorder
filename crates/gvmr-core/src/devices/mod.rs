@@ -6,6 +6,7 @@ pub mod winusb;
 #[cfg(target_os = "linux")]
 mod linux;
 mod listing;
+mod identity;
 
 pub use listing::{parse_avfoundation, parse_dshow, ListedDevice};
 
@@ -18,6 +19,7 @@ pub fn list_sources() -> Result<Vec<Source>> {
     if std::env::var("GVMR_DEMO").is_ok_and(|v| v == "1") {
         out.extend(demo_sources());
     }
+    identity::assign(&mut out);
     Ok(out)
 }
 
@@ -37,6 +39,9 @@ pub fn demo_sources() -> Vec<Source> {
         usb: usb(bus, port),
         modes: vec![crate::VideoMode { width: 1280, height: 720, fps: Some(30.0), format: "YUYV".into() }],
         audio: None,
+        key: String::new(),
+        position_key: None,
+        nickname: None,
     };
     vec![
         video("demo:cam1", "Camera dimostrativa 1", "0", "demo-usb1", "1"),
@@ -51,6 +56,9 @@ pub fn demo_sources() -> Vec<Source> {
             usb: usb("demo-usb2", "1"),
             modes: vec![],
             audio: None,
+            key: String::new(),
+            position_key: None,
+            nickname: None,
         },
     ]
 }
@@ -74,10 +82,14 @@ pub fn list_cameras() -> Result<Vec<Source>> {
             name: cam.name.clone(),
             vendor_id: cam.vendor_id,
             product_id: cam.product_id,
-            usb: usb_location(&cam.id, &usb_tree),
+            // Con lo stesso seriale l'id si ripete: la n-esima camera e l'n-esimo dispositivo USB.
+            usb: usb_location(&cam.id, cams[..i].iter().filter(|c| c.id == cam.id).count(), &usb_tree),
             input,
             modes,
             audio: None,
+            key: String::new(),
+            position_key: None,
+            nickname: None,
         });
     }
     if cfg!(target_os = "macos") {
@@ -106,11 +118,15 @@ fn unmatched_avfoundation(listed: &[ListedDevice], found: &[Source], usb_tree: &
                 usb: usb_tree
                     .iter()
                     .filter(|u| !u.controller && !u.name.is_empty())
-                    .find(|u| u.name == d.name || u.name.starts_with(&d.name))
+                    .filter(|u| u.name == d.name || u.name.starts_with(&d.name))
+                    .nth(rank(d, listed) as usize)
                     .and_then(|u| ioreg::location_of(u, usb_tree)),
                 modes: avfoundation_modes(&device, &[]).unwrap_or_default(),
-                input: InputSpec { format: "avfoundation".into(), device, device_number: 0 },
+                input: InputSpec { format: "avfoundation".into(), device, device_number: rank(d, listed) },
                 audio: None,
+                key: String::new(),
+                position_key: None,
+                nickname: None,
             }
         })
         .collect()
@@ -123,6 +139,12 @@ fn avf_unique(d: &ListedDevice, listed: &[ListedDevice]) -> bool {
     !d.name.contains(':')
         && !d.name.starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '+' || c.is_whitespace())
         && listed.iter().filter(|x| x.kind == d.kind && x.name.starts_with(&d.name)).count() == 1
+}
+
+/// Quanti dispositivi con lo stesso nome vengono prima di questo nell'elenco.
+#[allow(dead_code)]
+fn rank(d: &ListedDevice, listed: &[ListedDevice]) -> u32 {
+    listed.iter().filter(|x| x.kind == d.kind && x.name == d.name && x.index < d.index).count() as u32
 }
 
 /// Camera di AVFoundation per FFmpeg: per nome quando e univoco, perche l'ordine
@@ -206,10 +228,14 @@ pub fn list_audio() -> Result<Vec<Source>> {
                     } else {
                         d.alt_name.clone().unwrap_or(d.name.clone())
                     },
-                    device_number: 0,
+                    // Per dshow no: il nome alternativo e gia univoco.
+                    device_number: if format == "avfoundation" { rank(d, &listed) } else { 0 },
                 },
                 modes: vec![],
                 audio: None,
+                key: String::new(),
+                position_key: None,
+                nickname: None,
             })
             .collect())
     }
@@ -224,7 +250,7 @@ pub fn current_avf_device(source: &Source) -> Option<String> {
         return None;
     }
     let listed = ffmpeg_listing(source.kind);
-    refresh_avf_index(&source.input.device, &source.name, &listed)
+    refresh_avf_index(&source.input.device, &source.name, source.input.device_number, &listed)
 }
 
 fn by_index(device: &str) -> bool {
@@ -232,18 +258,16 @@ fn by_index(device: &str) -> bool {
     !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn refresh_avf_index(device: &str, name: &str, listed: &[ListedDevice]) -> Option<String> {
+fn refresh_avf_index(device: &str, name: &str, rank: u32, listed: &[ListedDevice]) -> Option<String> {
     let (video, idx) = match device.split_once(':') {
         Some((i, "none")) => (true, i),
         Some(("", i)) => (false, i),
         _ => return None,
     };
     idx.parse::<u32>().ok()?;
-    let mut same = listed.iter().filter(|d| d.name == name);
-    let d = same.next()?;
-    if same.next().is_some() {
-        return None;
-    }
+    // Con due camere dallo stesso nome si conserva il loro ordine: gli indici
+    // si spostano quando compare o sparisce un altro dispositivo.
+    let d = listed.iter().filter(|d| d.name == name).nth(rank as usize)?;
     Some(if video { format!("{}:none", d.index) } else { format!(":{}", d.index) })
 }
 
@@ -286,7 +310,7 @@ fn video_input(
         // Stesso nome: si abbinano nell'ordine in cui compaiono.
         let same_before = all[..index].iter().filter(|c| c.name == cam.name).count();
         let d = listed.iter().filter(|d| d.name == cam.name).nth(same_before)?;
-        Some(InputSpec { format: "avfoundation".into(), device: avf_video_device(d, listed), device_number: 0 })
+        Some(InputSpec { format: "avfoundation".into(), device: avf_video_device(d, listed), device_number: rank(d, listed) })
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
@@ -307,7 +331,7 @@ fn mac_usb_tree() -> Vec<ioreg::IoregDevice> {
 }
 
 #[allow(unused_variables)]
-fn usb_location(camera_id: &str, mac_tree: &[ioreg::IoregDevice]) -> Option<crate::UsbLocation> {
+fn usb_location(camera_id: &str, nth: usize, mac_tree: &[ioreg::IoregDevice]) -> Option<crate::UsbLocation> {
     #[cfg(target_os = "linux")]
     {
         let dev = std::fs::canonicalize(camera_id).ok()?;
@@ -316,7 +340,7 @@ fn usb_location(camera_id: &str, mac_tree: &[ioreg::IoregDevice]) -> Option<crat
     }
     #[cfg(target_os = "macos")]
     {
-        ioreg::find_camera(camera_id, mac_tree).and_then(|d| ioreg::location_of(d, mac_tree))
+        ioreg::find_camera(camera_id, nth, mac_tree).and_then(|d| ioreg::location_of(d, mac_tree))
     }
     #[cfg(target_os = "windows")]
     {
@@ -339,9 +363,19 @@ mod avf_tests {
     #[test]
     fn index_follows_the_name() {
         let now = [dev("Depstech webcam", 0), dev("12MP U3 Camera", 1), dev("FaceTime", 2)];
-        assert_eq!(refresh_avf_index("0:none", "12MP U3 Camera", &now).as_deref(), Some("1:none"));
-        assert_eq!(refresh_avf_index(":3", "12MP U3 Camera", &now).as_deref(), Some(":1"));
-        assert_eq!(refresh_avf_index("Depstech webcam:none", "Depstech webcam", &now), None);
-        assert_eq!(refresh_avf_index("0:none", "Assente", &now), None);
+        assert_eq!(refresh_avf_index("0:none", "12MP U3 Camera", 0, &now).as_deref(), Some("1:none"));
+        assert_eq!(refresh_avf_index(":3", "12MP U3 Camera", 0, &now).as_deref(), Some(":1"));
+        assert_eq!(refresh_avf_index("Depstech webcam:none", "Depstech webcam", 0, &now), None);
+        assert_eq!(refresh_avf_index("0:none", "Assente", 0, &now), None);
+    }
+
+    #[test]
+    fn twins_keep_their_order() {
+        let before = [dev("WEB CAM", 0), dev("WEB CAM", 1)];
+        assert_eq!((rank(&before[0], &before), rank(&before[1], &before)), (0, 1));
+        // Compare la FaceTime in testa: ogni gemella segue il proprio indice.
+        let now = [dev("FaceTime", 0), dev("WEB CAM", 1), dev("WEB CAM", 2)];
+        assert_eq!(refresh_avf_index("0:none", "WEB CAM", 0, &now).as_deref(), Some("1:none"));
+        assert_eq!(refresh_avf_index("1:none", "WEB CAM", 1, &now).as_deref(), Some("2:none"));
     }
 }

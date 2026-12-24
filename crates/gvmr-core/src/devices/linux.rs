@@ -53,6 +53,9 @@ pub fn list_audio() -> Result<Vec<Source>> {
             usb: usb_location(Path::new(&format!("/sys/class/sound/card{card}/device"))),
             modes: vec![],
             audio: Some(AudioFormat { sample_rate: 48_000, channels: 2 }),
+            key: String::new(),
+            position_key: None,
+            nickname: None,
         });
     }
     Ok(out)

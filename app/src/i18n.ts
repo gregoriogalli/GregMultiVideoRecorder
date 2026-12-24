@@ -26,6 +26,11 @@ const EN: Record<string, string> = {
   "Camere non attive": "Inactive cameras",
   "Nessun ingresso audio trovato.": "No audio input found.",
   "Modo video": "Video mode",
+  "Nickname": "Nickname",
+  "Dai un nickname a questa camera": "Give this camera a nickname",
+  "Un'altra camera si chiama già {0}": "Another camera is already called {0}",
+  "Premi ✎ per dare un nickname a una camera: distingue due camere uguali e diventa il nome del suo file.":
+    "Press ✎ to give a camera a nickname: it tells two identical cameras apart and becomes the name of its file.",
   "Profilo GregCam": "GregCam profile",
   "Nessun profilo GregCam": "No GregCam profile",
   "Profilo GregCam: {0}": "GregCam profile: {0}",

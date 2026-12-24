@@ -16,8 +16,11 @@ interface Source {
   input: { format: string; device: string };
   usb: UsbLocation | null;
   modes: VideoMode[];
+  /** Chiave stabile per ricordare le impostazioni (l'id, o la porta USB per due camere gemelle). */
+  key: string;
+  position_key: string | null;
 }
-interface Choice { source_id: string; mode: VideoMode | null; gregcam_profile: string | null }
+interface Choice { source_id: string; mode: VideoMode | null; gregcam_profile: string | null; nickname: string | null }
 interface BusLoad {
   controller: string;
   bus: string;
@@ -54,10 +57,46 @@ const prefs: Record<string, { mode?: string; profile?: string | null; bad?: stri
 // Le modalita scartate valgono solo per questa sessione: una camera che non parte in
 // nessuna modalita ha un altro problema, e non deve perdere le sue modalita per sempre.
 for (const p of Object.values(prefs)) delete p.bad;
-function savePref(id: string, p: { mode?: string; profile?: string | null; bad?: string[] }) {
-  prefs[id] = { ...prefs[id], ...p };
+function savePref(key: string, p: { mode?: string; profile?: string | null; bad?: string[] }) {
+  prefs[key] = { ...prefs[key], ...p };
   localStorage.setItem("gvmr.prefs", JSON.stringify(prefs));
 }
+/**
+ * Nickname delle camere per chiave. `at` e la porta USB dell'ultima volta: se poi si collega
+ * una gemella con lo stesso seriale, il nickname resta alla camera che era su quella porta.
+ */
+const nicks: Record<string, { name: string; at?: string }> = JSON.parse(localStorage.getItem("gvmr.nicks") || "{}");
+const saveNicks = () => localStorage.setItem("gvmr.nicks", JSON.stringify(nicks));
+
+/** Voce del nickname di una camera: prima quella legata alla porta (gemelle), poi quella dell'id. */
+function nickKey(s: Source): string {
+  if (s.position_key && nicks[s.position_key]) return s.position_key;
+  if (nicks[s.key] || s.key !== s.position_key) return s.key;
+  return Object.keys(nicks).find((k) => nicks[k].at === s.position_key) ?? s.key;
+}
+const nickOf = (s: Source): string | null => (s.kind === "video" ? (nicks[nickKey(s)]?.name ?? null) : null);
+/** Nome da mostrare: nickname se c'e, altrimenti quello del dispositivo. */
+const labelOf = (s: Source): string => nickOf(s) ?? s.name;
+
+function setNick(s: Source, value: string) {
+  const name = value.trim().replace(/\s+/g, " ");
+  const old = nickKey(s);
+  // Una gemella appena comparsa: da qui in poi il nickname segue la porta.
+  const key = s.key === s.position_key ? s.key : old;
+  delete nicks[old];
+  if (name && name !== s.name) nicks[key] = { name, at: s.position_key ?? undefined };
+  saveNicks();
+}
+
+/** Ricorda su che porta sta ogni camera con nickname finche e distinguibile dall'id. */
+function rememberPositions() {
+  for (const s of sources) {
+    const n = nicks[s.key];
+    if (n && s.position_key && n.at !== s.position_key) n.at = s.position_key;
+  }
+  saveNicks();
+}
+
 let recStart = 0;
 let recTimer: number | undefined;
 let lastFolder = "";
@@ -74,12 +113,12 @@ function currentChoices(): Choice[] {
     .filter((s) => choices.get(s.id)?.on)
     .map((s) => {
       const c = choices.get(s.id)!;
-      return { source_id: s.id, mode: c.mode, gregcam_profile: c.profile };
+      return { source_id: s.id, mode: c.mode, gregcam_profile: c.profile, nickname: nickOf(s) };
     });
 }
 
 /** Modalita della sorgente, senza quelle in cui la camera non ha mai mandato immagini. */
-const usableModes = (s: Source) => s.modes.filter((m) => !prefs[s.id]?.bad?.includes(modeKey(m)));
+const usableModes = (s: Source) => s.modes.filter((m) => !prefs[s.key]?.bad?.includes(modeKey(m)));
 
 /** Modi ordinati: prima i compressi, poi risoluzione e fps decrescenti. */
 function sortedModes(modes: VideoMode[]): VideoMode[] {
@@ -102,11 +141,11 @@ async function renderSources() {
   for (const s of sources) {
     if (!choices.has(s.id)) {
       const mode = s.kind === "video" ? await invoke<VideoMode | null>("suggested_mode", { sourceId: s.id, minFps: 24 }) : null;
-      const saved = usableModes(s).find((m) => modeKey(m) === prefs[s.id]?.mode);
+      const saved = usableModes(s).find((m) => modeKey(m) === prefs[s.key]?.mode);
       choices.set(s.id, {
-        on: !offIds.has(s.id),
+        on: !offIds.has(s.key),
         mode: saved ?? (mode && usableModes(s).some((m) => modeKey(m) === modeKey(mode)) ? mode : null) ?? sortedModes(usableModes(s))[0] ?? null,
-        profile: prefs[s.id]?.profile ?? null,
+        profile: prefs[s.key]?.profile ?? null,
       });
     }
     const c = choices.get(s.id)!;
@@ -137,10 +176,7 @@ async function renderSources() {
     box.checked = c.on;
     box.disabled = recording;
     box.addEventListener("change", () => setOn(s, c, box.checked));
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = s.name;
-    row.append(box, name);
+    row.append(box, nameCell(s));
     const meta = document.createElement("span");
     meta.className = "meta";
     meta.textContent = s.usb
@@ -160,7 +196,7 @@ async function renderSources() {
       modeSel.disabled = recording;
       modeSel.addEventListener("change", () => {
         c.mode = s.modes.find((m) => modeKey(m) === modeSel.value) ?? null;
-        savePref(s.id, { mode: modeSel.value });
+        savePref(s.key, { mode: modeSel.value });
         refreshUsb();
         scheduleMonitor();
       });
@@ -175,7 +211,7 @@ async function renderSources() {
         pSel.disabled = recording;
         pSel.addEventListener("change", () => {
           c.profile = pSel.value || null;
-          savePref(s.id, { profile: c.profile });
+          savePref(s.key, { profile: c.profile });
         });
         opts.append(pSel);
       }
@@ -198,8 +234,8 @@ async function renderSources() {
 /** Accende o spegne una sorgente: una camera spenta perde lo schermo e si chiude. */
 async function setOn(s: Source, c: { on: boolean }, on: boolean) {
   c.on = on;
-  if (on) offIds.delete(s.id);
-  else offIds.add(s.id);
+  if (on) offIds.delete(s.key);
+  else offIds.add(s.key);
   saveOff();
   if (s.kind === "video") {
     if (!on && focusId === s.id) await closeFocus();
@@ -219,24 +255,87 @@ function inactiveRow(s: Source, c: { on: boolean }): HTMLElement {
   box.checked = false;
   box.disabled = recording;
   box.addEventListener("change", () => setOn(s, c, box.checked));
-  const name = document.createElement("span");
-  name.className = "name";
-  name.textContent = s.name;
-  row.append(box, name);
+  row.append(box, nameCell(s));
   return row;
+}
+
+/** Nome della sorgente; per le camere con la matita per dare o cambiare il nickname. */
+function nameCell(s: Source): HTMLElement {
+  const cell = document.createElement("span");
+  cell.className = "name";
+  const text = document.createElement("span");
+  text.textContent = labelOf(s);
+  cell.append(text);
+  if (s.kind !== "video") return cell;
+  if (nickOf(s)) {
+    const device = document.createElement("span");
+    device.className = "device";
+    device.textContent = s.name;
+    cell.append(device);
+  }
+  const edit = document.createElement("button");
+  edit.className = "nick-edit";
+  edit.textContent = "✎";
+  edit.title = t("Dai un nickname a questa camera");
+  edit.setAttribute("aria-label", `${edit.title}: ${labelOf(s)}`);
+  edit.disabled = recording;
+  edit.addEventListener("click", (e) => {
+    e.preventDefault();
+    editNick(s, cell);
+  });
+  cell.append(edit);
+  return cell;
+}
+
+/** Vero mentre si scrive un nickname: gli elenchi non vanno ridisegnati sotto le dita. */
+const editingNick = () => document.querySelector(".nick-input") != null;
+
+/** Invio o clic altrove salva, Esc annulla, vuoto torna al nome del dispositivo. */
+function editNick(s: Source, cell: HTMLElement) {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "nick-input";
+  input.maxLength = 40;
+  input.value = nickOf(s) ?? "";
+  input.placeholder = s.name;
+  input.setAttribute("aria-label", t("Nickname"));
+  let closed = false;
+  const close = (save: boolean) => {
+    if (closed) return;
+    closed = true;
+    if (save) {
+      setNick(s, input.value);
+      const nick = nickOf(s);
+      if (nick && sources.some((o) => o.id !== s.id && nickOf(o)?.toLowerCase() === nick.toLowerCase()))
+        say(t("Un'altra camera si chiama già {0}", nick), true);
+    }
+    cell.replaceWith(nameCell(s));
+    if (save) refreshUsb();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") close(true);
+    if (e.key === "Escape") close(false);
+  });
+  input.addEventListener("blur", () => close(true));
+  cell.replaceChildren(input);
+  input.focus();
+  input.select();
 }
 
 let listing = false;
 
 /** Camere e microfoni collegati o staccati ad app aperta: ricontrolla ogni pochi secondi. */
 async function watchDevices() {
-  if (recording || listing || document.hidden) return;
+  if (recording || listing || document.hidden || editingNick()) return;
   listing = true;
   try {
     const now = await invoke<Source[]>("list_sources");
-    const key = (l: Source[]) => l.map((s) => s.id).sort().join("\n");
-    if (!recording && key(now) !== key(sources)) {
+    const key = (l: Source[]) => l.map((s) => `${s.id} ${s.key} ${s.position_key}`).sort().join("\n");
+    if (!recording && !editingNick() && key(now) !== key(sources)) {
       sources = now;
+      // Id uguali possono indicare camere diverse (gemelle scambiate di porta): si riparte dalle impostazioni salvate.
+      choices.clear();
+      rememberPositions();
       await renderSources();
       await refreshUsb();
       scheduleMonitor();
@@ -251,6 +350,7 @@ async function watchDevices() {
 async function loadSources() {
   try {
     sources = await invoke<Source[]>("list_sources");
+    rememberPositions();
   } catch (e) {
     say(String(e), true);
     sources = [];
@@ -270,7 +370,7 @@ let focusId: string | null = null;
 function monitorChoices(): Choice[] {
   return sources.filter((s) => s.kind === "audio" || choices.get(s.id)?.on).map((s) => {
     const c = choices.get(s.id);
-    return { source_id: s.id, mode: c?.mode ?? null, gregcam_profile: null };
+    return { source_id: s.id, mode: c?.mode ?? null, gregcam_profile: null, nickname: nickOf(s) };
   });
 }
 
@@ -348,7 +448,7 @@ const autoSwitches = new Map<string, number>();
 async function checkNoFrames(id: string, exitLog: string | null) {
   const s = sources.find((x) => x.id === id);
   const c = choices.get(id);
-  if (!s || s.kind !== "video" || !c?.on || !c.mode) return;
+  if (!s || s.kind !== "video" || !c?.on || !c.mode || editingNick()) return;
   const since = monitorSince;
   if ((frameAt.get(id) ?? 0) > since) return;
   // Processo uscito senza un fotogramma: subito, a meno che la camera sia occupata da un'altra app.
@@ -360,10 +460,10 @@ async function checkNoFrames(id: string, exitLog: string | null) {
   const bad = modeKey(c.mode);
   const next = sortedModes(usableModes(s)).find((m) => modeKey(m) !== bad);
   if (!next) return;
-  savePref(id, { bad: [...(prefs[id]?.bad ?? []), bad] });
-  say(t("{0}: nessuna immagine in {1}, passo a {2}", s.name, modeLabel(c.mode), modeLabel(next)), true);
+  savePref(s.key, { bad: [...(prefs[s.key]?.bad ?? []), bad] });
+  say(t("{0}: nessuna immagine in {1}, passo a {2}", labelOf(s), modeLabel(c.mode), modeLabel(next)), true);
   c.mode = next;
-  savePref(id, { mode: modeKey(next) });
+  savePref(s.key, { mode: modeKey(next) });
   await renderSources();
   await refreshUsb();
   scheduleMonitor();
@@ -372,7 +472,7 @@ async function checkNoFrames(id: string, exitLog: string | null) {
 async function openFocus(id: string) {
   const s = sources.find((x) => x.id === id);
   focusId = id;
-  $("focus-name").textContent = s?.name ?? id;
+  $("focus-name").textContent = s ? labelOf(s) : id;
   const img = $<HTMLImageElement>("focus-img");
   img.src = lastFrames.get(id) ?? "";
   $("focus").hidden = false;
@@ -392,7 +492,10 @@ async function refreshUsb() {
   lastLoads = await invoke<BusLoad[]>("usb_check", { choices: currentChoices() }).catch(() => []);
   const list = $("bus-list");
   list.replaceChildren();
-  const nameOf = (id: string) => sources.find((s) => s.id === id)?.name ?? id;
+  const nameOf = (id: string) => {
+    const s = sources.find((x) => x.id === id);
+    return s ? labelOf(s) : id;
+  };
   for (const l of lastLoads) {
     const div = document.createElement("div");
     div.className = `bus ${l.level}`;
