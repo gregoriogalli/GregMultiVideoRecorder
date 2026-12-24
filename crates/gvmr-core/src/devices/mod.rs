@@ -2,6 +2,7 @@
 //! quelli dei profili di GregCam) e ingressi audio.
 
 pub mod ioreg;
+pub mod winmodes;
 pub mod winusb;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -61,7 +62,7 @@ pub fn list_cameras() -> Result<Vec<Source>> {
     let usb_tree = mac_usb_tree();
     let mut out = Vec::new();
     for (i, cam) in cams.iter().enumerate() {
-        let mut modes = gregcam_core::video_modes(&cam.id).unwrap_or_default();
+        let mut modes = usb_modes(&cam.id);
         let Some(input) = video_input(cam, i, &cams, &listed) else { continue };
         if input.format == "avfoundation" {
             if let Some(m) = avfoundation_modes(&input.device, &modes) {
@@ -84,6 +85,16 @@ pub fn list_cameras() -> Result<Vec<Source>> {
         out.extend(unmatched_avfoundation(&listed, &out, &usb_tree));
     }
     Ok(out)
+}
+
+/// Modalita dichiarate dalla camera, una volta sola ciascuna. Su Windows gregcam-core
+/// da solo la frequenza predefinita di ogni formato: le altre le legge `winmodes`.
+fn usb_modes(camera_id: &str) -> Vec<crate::VideoMode> {
+    #[cfg(target_os = "windows")]
+    if let Some(modes) = winmodes::video_modes(camera_id) {
+        return modes;
+    }
+    winmodes::dedup(gregcam_core::video_modes(camera_id).unwrap_or_default())
 }
 
 /// Camere che macOS vede ma GregCam no (il nome USB e diverso da quello di
