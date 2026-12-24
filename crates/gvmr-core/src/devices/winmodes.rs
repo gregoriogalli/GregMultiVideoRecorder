@@ -7,9 +7,6 @@
 
 use crate::VideoMode;
 
-/// Frequenze comuni, proposte quando la camera dichiara solo un intervallo.
-const COMMON: [f32; 12] = [240.0, 200.0, 120.0, 100.0, 90.0, 60.0, 50.0, 30.0, 25.0, 24.0, 15.0, 10.0];
-
 fn to_fps(interval: i64) -> f32 {
     (10_000_000f64 / interval as f64) as f32
 }
@@ -17,7 +14,9 @@ fn to_fps(interval: i64) -> f32 {
 /// Frequenze di un formato, dalla piu alta. Gli intervalli sono in unita da 100 ns:
 /// `default` e quello predefinito, `min`..`max` l'intervallo dichiarato, `list`
 /// l'elenco della camera (vuoto se non lo da). Fuori da `min`..`max` FFmpeg
-/// rifiuta la frequenza, quindi non la offriamo.
+/// rifiuta la frequenza, quindi non la offriamo. Senza elenco restano solo gli
+/// estremi: a una frequenza che non ha, la camera ne manda un'altra senza errori
+/// (Global Shutter Camera, 24/12/2026: chiesti 15 fps ne arrivano 30, chiesti 50 ne arrivano 60).
 pub fn frame_rates(default: i64, min: i64, max: i64, list: &[i64]) -> Vec<f32> {
     let ranged = min > 0 && max >= min;
     let mut out: Vec<f32> = Vec::new();
@@ -27,7 +26,6 @@ pub fn frame_rates(default: i64, min: i64, max: i64, list: &[i64]) -> Vec<f32> {
     out.extend(list.iter().filter(|&&i| i > 0 && (!ranged || (min..=max).contains(&i))).map(|&i| to_fps(i)));
     if list.is_empty() && ranged {
         out.extend([to_fps(min), to_fps(max)]);
-        out.extend(COMMON.iter().filter(|&&f| (min..=max).contains(&((10_000_000f64 / f as f64) as i64))));
     }
     out.sort_by(|a, b| b.total_cmp(a));
     out.dedup_by(|a, b| (*a - *b).abs() < 0.01);
@@ -181,17 +179,20 @@ mod sys {
 mod tests {
     use super::*;
 
-    #[test]
-    fn listed_rates_are_all_offered() {
-        // 120 fps predefiniti, elenco della camera: 120, 60, 30, 15.
-        let r = frame_rates(83_333, 83_333, 666_666, &[83_333, 166_666, 333_333, 666_666]);
-        assert_eq!(r.iter().map(|f| f.round() as u32).collect::<Vec<_>>(), [120, 60, 30, 15]);
+    fn rounded(r: Vec<f32>) -> Vec<u32> {
+        r.iter().map(|f| f.round() as u32).collect()
     }
 
     #[test]
-    fn range_without_list_gives_common_rates() {
-        let r = frame_rates(83_333, 83_333, 2_000_000, &[]);
-        assert_eq!(r.iter().map(|f| f.round() as u32).collect::<Vec<_>>(), [120, 100, 90, 60, 50, 30, 25, 24, 15, 10, 5]);
+    fn listed_rates_are_all_offered() {
+        // Global Shutter Camera a 1920x1080 MJPG, letta su WinSalotto.
+        let r = frame_rates(83_333, 83_333, 1_000_000, &[83_333, 125_000, 166_666, 333_333, 1_000_000]);
+        assert_eq!(rounded(r), [120, 80, 60, 30, 10]);
+    }
+
+    #[test]
+    fn range_without_list_gives_only_its_ends() {
+        assert_eq!(rounded(frame_rates(83_333, 83_333, 1_000_000, &[])), [120, 10]);
     }
 
     #[test]
@@ -204,7 +205,7 @@ mod tests {
     #[test]
     fn rates_outside_the_range_are_dropped() {
         let r = frame_rates(333_333, 333_333, 666_666, &[166_666, 333_333, 666_666]);
-        assert_eq!(r.iter().map(|f| f.round() as u32).collect::<Vec<_>>(), [30, 15]);
+        assert_eq!(rounded(r), [30, 15]);
     }
 
     #[test]
