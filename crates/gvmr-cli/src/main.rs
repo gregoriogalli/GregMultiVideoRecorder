@@ -5,7 +5,7 @@
 //!   gvmr encoders                  encoder video utilizzabili
 //!   gvmr monitor 5                 anteprime e livelli per 5 secondi (conta i fotogrammi)
 //!   gvmr record 10 [id ...]        registra 10 secondi (tutte le sorgenti se nessun id)
-//!       --out CARTELLA  --codec copy|NOME  --keep-raw
+//!       --out CARTELLA  --codec copy|NOME  --keep-raw  --nick ID=NICKNAME (ripetibile)
 //!
 //! Con GVMR_DEMO=1 compaiono sorgenti finte generate da FFmpeg.
 
@@ -26,7 +26,7 @@ fn main() {
         Some("record") => record(&args[1..]),
         Some("monitor") => monitor(&args[1..]),
         _ => {
-            eprintln!("uso: gvmr list | usb | encoders | record SECONDI [id ...] [--out CARTELLA] [--codec copy|NOME] [--keep-raw]");
+            eprintln!("uso: gvmr list | usb | encoders | record SECONDI [id ...] [--out CARTELLA] [--codec copy|NOME] [--keep-raw] [--nick ID=NICKNAME]");
             std::process::exit(2);
         }
     };
@@ -92,6 +92,7 @@ fn record(args: &[String]) -> gvmr_core::Result<()> {
     let mut out = std::env::current_dir()?;
     let mut codec = VideoCodec::Copy;
     let mut keep_raw = false;
+    let mut nicks: Vec<(String, String)> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -103,12 +104,17 @@ fn record(args: &[String]) -> gvmr_core::Result<()> {
                 }
             }
             "--keep-raw" => keep_raw = true,
+            "--nick" => nicks.extend(it.next().and_then(|v| v.rsplit_once('=')).map(|(i, n)| (i.to_string(), n.to_string()))),
             id => ids.push(id.to_string()),
         }
     }
     let sources: Vec<Source> = devices::list_sources()?
         .into_iter()
         .filter(|s| ids.is_empty() || ids.contains(&s.id))
+        .map(|mut s| {
+            s.nickname = nicks.iter().find(|(id, _)| *id == s.id).map(|(_, n)| n.clone());
+            s
+        })
         .collect();
     if sources.is_empty() {
         eprintln!("nessuna sorgente");

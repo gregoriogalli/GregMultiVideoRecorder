@@ -188,6 +188,9 @@ mod tests {
             }),
             modes: vec![],
             audio: None,
+            key: String::new(),
+            position_key: None,
+            nickname: None,
         }
     }
 

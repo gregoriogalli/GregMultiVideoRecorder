@@ -78,7 +78,7 @@ fn status_of(r: &mut Running) -> TrackStatus {
     let exited = r.child.try_wait().ok().flatten().map(|s| s.code().unwrap_or(-1));
     TrackStatus {
         source_id: r.track.source.id.clone(),
-        name: r.track.source.name.clone(),
+        name: r.track.source.label().to_string(),
         file: r.raw.clone(),
         bytes: std::fs::metadata(&r.raw).map(|m| m.len()).unwrap_or(0),
         exited,
@@ -183,10 +183,10 @@ pub fn apply_gregcam_profiles(tracks: &[Track]) -> Vec<String> {
         match store.for_camera(&t.source.id).find(|p| p.name == name) {
             Some(p) => match gregcam_core::apply(&t.source.id, &p.values) {
                 Ok(errs) if errs.is_empty() => {}
-                Ok(errs) => warnings.push(format!("{}: {} controlli non applicati", t.source.name, errs.len())),
-                Err(e) => warnings.push(format!("{}: {e}", t.source.name)),
+                Ok(errs) => warnings.push(format!("{}: {} controlli non applicati", t.source.label(), errs.len())),
+                Err(e) => warnings.push(format!("{}: {e}", t.source.label())),
             },
-            None => warnings.push(format!("{}: profilo \"{name}\" non trovato", t.source.name)),
+            None => warnings.push(format!("{}: profilo \"{name}\" non trovato", t.source.label())),
         }
     }
     warnings
@@ -282,7 +282,11 @@ Error opening input files: Input/output error";
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ManifestTrack {
     pub source_id: String,
+    /// Nickname se c'e, altrimenti il nome del dispositivo.
     pub name: String,
+    /// Nome del dispositivo dato dal sistema.
+    #[serde(default)]
+    pub device: String,
     pub kind: SourceKind,
     pub file: String,
     /// Ora Unix del primo fotogramma o campione.
@@ -320,7 +324,8 @@ pub fn finalize(folder: &Path, recorded: &[(Track, PathBuf)], sample_rate: u32, 
         let fps = track.mode.as_ref().and_then(|m| m.fps).unwrap_or(30.0) as f64;
         let mut entry = ManifestTrack {
             source_id: track.source.id.clone(),
-            name: track.source.name.clone(),
+            name: track.source.label().to_string(),
+            device: track.source.name.clone(),
             kind: track.source.kind,
             file: raw.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             start_epoch: 0.0,
